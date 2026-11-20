@@ -1107,6 +1107,21 @@ def _migrate():
         except Exception as e:
             log.warning("Migration skipped [%s] (event_asset_usages.export_id): %s", _slug, e)
 
+    for _slug, eng in iter_company_engines():
+        try:
+            ucols = {c["name"] for c in inspect(eng).get_columns("users")}
+        except Exception:
+            continue
+        for _col, _typ in (("granted_company_slugs", "TEXT"), ("linked_from_company", "VARCHAR(32)")):
+            if _col in ucols:
+                continue
+            try:
+                with eng.connect() as conn:
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN {_col} {_typ}"))
+                    conn.commit()
+            except Exception as e:
+                log.warning("Migration skipped [%s] (users.%s): %s", _slug, _col, e)
+
     # Такой же добор для ДДС: старые строки не должны внезапно начать конвертироваться
     # по курсу, поэтому по умолчанию флаг автоконвертации = FALSE.
     for _slug, eng in iter_company_engines():

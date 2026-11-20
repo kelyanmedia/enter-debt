@@ -323,7 +323,7 @@ function NavLinkItem({
 }
 
 export default function Layout({ children }: { children: ReactNode }) {
-  const { user, loading, logout, authBootstrapFailed, retryAuthBootstrap } = useAuth()
+  const { user, loading, logout, authBootstrapFailed, retryAuthBootstrap, canSwitchCompany } = useAuth()
   const router = useRouter()
   const [employeeQaOpen, setEmployeeQaOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
@@ -494,7 +494,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               <div style={{ fontSize: 12, fontWeight: 700, color: '#1a1d23' }}>Задачи</div>
             </div>
             <div style={{ marginTop: 10 }}>
-              <CompanyWorkspaceSelect readOnly={user.multi_company_access !== true} />
+              <CompanyWorkspaceSelect readOnly={!canSwitchCompany} />
             </div>
           </div>
           <nav style={{ padding: 14, flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
@@ -795,7 +795,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               <div style={{ fontSize: 12.5, fontWeight: 700, lineHeight: 1.2, color: '#1a1d23', whiteSpace: 'nowrap' }}>
                 Финансовый модуль
               </div>
-              <CompanyWorkspaceSelect />
+              <CompanyWorkspaceSelect readOnly={!canSwitchCompany} />
             </div>
           )}
         </div>

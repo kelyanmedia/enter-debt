@@ -194,6 +194,13 @@ def init_db() -> None:
         Base.metadata.create_all(bind=eng)
 
 
+def open_session_for_company(slug: str) -> Session:
+    """Сессия БД конкретной компании (для операций между компаниями, например доступ пользователя к нескольким)."""
+    if slug not in _sessionmakers:
+        raise RuntimeError(f"No database for company slug: {slug}")
+    return _sessionmakers[slug]()
+
+
 def open_request_company_session() -> Session:
     slug = get_request_company()
     if slug not in _sessionmakers:

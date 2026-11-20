@@ -33,6 +33,8 @@ interface User {
   admin_telegram_notify_all?: boolean
   admin_telegram_notify_manager_ids?: number[]
   admin_accessible_company_slugs?: string[] | null
+  granted_company_slugs?: string[] | null
+  linked_from_company?: string | null
   payment_details?: string | null
   multi_company_access?: boolean
   is_ad_budget_employee?: boolean
@@ -114,6 +116,9 @@ export default function UsersPage() {
   const [adminNotifyManagerIds, setAdminNotifyManagerIds] = useState<number[]>([])
   const [teamExpenseVisibleUserIds, setTeamExpenseVisibleUserIds] = useState<number[]>([])
   const [adminOrgFullAccess, setAdminOrgFullAccess] = useState(false)
+  /** Другие компании, к которым этому пользователю открыт доступ (выдаёт только главный админ) */
+  const [grantedSlugs, setGrantedSlugs] = useState<string[]>([])
+  const [grantedInitial, setGrantedInitial] = useState<string[]>([])
   const [adminCompanySlugs, setAdminCompanySlugs] = useState<string[]>([])
   const [managerOptions, setManagerOptions] = useState<User[]>([])
   const [userRoleFilter, setUserRoleFilter] = useState<UserRoleFilter>('all')
@@ -139,6 +144,8 @@ export default function UsersPage() {
     setTeamExpenseVisibleUserIds([])
     setAdminOrgFullAccess(false)
     setAdminCompanySlugs([companySlug])
+    setGrantedSlugs([])
+    setGrantedInitial([])
     setError('')
     setModal(true)
   }
@@ -179,6 +186,9 @@ export default function UsersPage() {
     setVisibleManagerIds(Array.isArray(u.visible_manager_ids) ? u.visible_manager_ids : [])
     setAdminNotifyManagerIds(Array.isArray(u.admin_telegram_notify_manager_ids) ? u.admin_telegram_notify_manager_ids : [])
     setTeamExpenseVisibleUserIds(Array.isArray(u.team_expense_visible_user_ids) ? u.team_expense_visible_user_ids : [])
+    const gs = Array.isArray(u.granted_company_slugs) ? [...u.granted_company_slugs] : []
+    setGrantedSlugs(gs)
+    setGrantedInitial(gs)
     if (u.role === 'admin') {
       if (u.admin_accessible_company_slugs == null) {
         setAdminOrgFullAccess(true)
@@ -333,12 +343,15 @@ export default function UsersPage() {
         }
         if (form.new_password.trim()) payload.password = form.new_password.trim()
         await api.patch(`users/${editing.id}`, payload)
+        if (user?.is_main_admin && form.role !== 'admin' && !editing.linked_from_company && JSON.stringify([...grantedSlugs].sort()) !== JSON.stringify([...grantedInitial].sort())) {
+          await api.put(`users/${editing.id}/company-access`, { slugs: grantedSlugs })
+        }
         if (form.role === 'manager' && form.see_all_partners === 'false') {
           await api.put(`users/${editing.id}/assigned-partners`, { partner_ids: assignedPartnerIds })
         }
       } else {
         if (!form.password) { setError('Введите пароль'); setSaving(false); return }
-        await api.post('users', {
+        const created = await api.post<{ id: number }>('users', {
           name: form.name,
           email: form.email.trim().toLowerCase(),
           password: form.password,
@@ -373,6 +386,9 @@ export default function UsersPage() {
           admin_accessible_company_slugs:
             form.role === 'admin' ? (adminOrgFullAccess ? null : adminCompanySlugs) : undefined,
         })
+        if (user?.is_main_admin && form.role !== 'admin' && grantedSlugs.length > 0) {
+          await api.put(`users/${created.data.id}/company-access`, { slugs: grantedSlugs })
+        }
       }
       setModal(false)
       loadAll()
@@ -799,6 +815,7 @@ export default function UsersPage() {
                 </div>
               </>
             )}
+            {user?.is_main_admin && (
             <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid #e8e9ef' }}>
               <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Организации в переключателе панели</div>
               <label
@@ -871,6 +888,7 @@ export default function UsersPage() {
                 По умолчанию доступна только организация, в которой создан администратор. Отметьте другие юрлица, если этому входу нужен переключатель между ними.
               </div>
             </div>
+            )}
           </div>
         )}
         {form.role === 'administration' && (
@@ -1005,6 +1023,7 @@ export default function UsersPage() {
                 }}
               />
             </Field>
+            {user?.is_main_admin && (
             <Field label="Несколько компаний в кабинете">
               <Select
                 value={form.multi_company_access}
@@ -1014,6 +1033,7 @@ export default function UsersPage() {
                 <option value="true">Да — переключатель компаний в боковой панели (у каждой компании свои задачи и выплаты)</option>
               </Select>
             </Field>
+            )}
             <label
               style={{
                 display: 'flex',
@@ -1191,7 +1211,35 @@ export default function UsersPage() {
             {staleManagerHint}
           </div>
         )}
-      </Modal>
+              {user?.is_main_admin && form.role !== 'admin' && (
+          <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid #e8e9ef' }}>
+            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Доступ к другим компаниям</div>
+            {editing?.linked_from_company ? (
+              <div style={{ fontSize: 12, color: '#64748b', lineHeight: 1.45 }}>
+                Эта учётная запись создана автоматически из компании «{companies.find((c) => c.slug === editing.linked_from_company)?.name ?? editing.linked_from_company}». Доступ меняется в карточке пользователя там.
+              </div>
+            ) : (
+              <>
+                <div style={{ border: '1px solid #e8e9ef', borderRadius: 8, padding: 8, marginBottom: 8 }}>
+                  {companies.filter((c) => c.slug !== companySlug).map((c) => (
+                    <label key={c.slug} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', fontSize: 13, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={grantedSlugs.includes(c.slug)}
+                        onChange={(e) => setGrantedSlugs((prev) => (e.target.checked ? [...prev, c.slug] : prev.filter((x) => x !== c.slug)))}
+                      />
+                      {c.name}
+                    </label>
+                  ))}
+                </div>
+                <div style={{ fontSize: 11, color: '#8a8fa8', lineHeight: 1.45 }}>
+                  Отмеченные компании появятся в переключателе панели. В каждой автоматически создаётся учётная запись с тем же email и паролем; права там можно донастроить в карточке пользователя той компании. Выдавать доступ может только главный админ.
+                </div>
+              </>
+            )}
+          </div>
+        )}
+</Modal>
 
       <Modal
         open={!!approveReq}

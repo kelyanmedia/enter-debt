@@ -164,6 +164,12 @@ class UserOut(UserBase):
         Optional[List[str]], BeforeValidator(_coerce_admin_company_slugs_read)
     ] = None
     payment_details_updated_at: Optional[datetime] = None
+    # Другие компании, доступные пользователю (переключатель), и признак главного админа
+    granted_company_slugs: Annotated[
+        Optional[List[str]], BeforeValidator(_coerce_admin_company_slugs_read)
+    ] = None
+    is_main_admin: bool = False
+    linked_from_company: Optional[str] = None
 
     class Config:
         from_attributes = True

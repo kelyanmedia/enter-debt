@@ -57,6 +57,11 @@ class User(Base):
     admin_accessible_company_slugs = Column(Text, nullable=True)
     # Сотрудник (freelance): True = в кабинете можно переключать компанию (отдельные БД и выплаты)
     multi_company_access = Column(Boolean, nullable=False, default=False)
+    # Любая роль кроме admin: JSON ["slug", ...] — другие компании, в которые главный админ дал доступ.
+    # У «зеркальных» учёток здесь вся группа без самой компании, чтобы переключатель работал из любой.
+    granted_company_slugs = Column(Text, nullable=True)
+    # Зеркальная учётная запись, созданная при выдаче доступа: slug «домашней» компании
+    linked_from_company = Column(String(32), nullable=True)
     # Сотрудник ведёт рекламный бюджет клиента: без явного «бюджет/услуга» вся сумма не в P&L (проходные средства)
     is_ad_budget_employee = Column(Boolean, nullable=False, default=False)
     # Сотрудник может вносить расходы команды через Telegram /ex и видеть личный ДДС.
@@ -72,3 +77,11 @@ class User(Base):
     managed_partners = relationship("Partner", back_populates="manager")
     confirmed_payments = relationship("Payment", back_populates="confirmed_by_user")
     employee_tasks = relationship("EmployeeTask", back_populates="user", cascade="all, delete-orphan")
+
+    @property
+    def is_main_admin(self) -> bool:
+        """Главный админ (владелец системы) — только он выдаёт доступ к другим компаниям."""
+        from app.core.config import settings
+        from app.core.security import normalize_email
+
+        return self.role == "admin" and normalize_email(self.email or "") == normalize_email(settings.ADMIN_EMAIL)

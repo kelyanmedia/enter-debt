@@ -19,6 +19,7 @@ from app.models.partner import Partner
 from app.schemas.schemas import UserOut, UserAdminOut, UserCreate, UserUpdate, AssignedPartnersBody
 from app.core.security import get_password_hash, get_current_user, require_admin, normalize_email
 from app.core.access import assert_payment_access, filter_payments_query
+from app.core import company_access as ca
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -278,8 +279,45 @@ def managers_for_select(db: Session = Depends(get_db), current_user: User = Depe
     return []
 
 
+def _guard_company_fields(data, current: User) -> None:
+    """Доступ к другим компаниям выдаёт только главный админ: у остальных админов эти поля игнорируются."""
+    if current.is_main_admin:
+        return
+    for f in ("multi_company_access", "admin_accessible_company_slugs"):
+        data.model_fields_set.discard(f)
+
+
+class CompanyAccessBody(BaseModel):
+    slugs: List[str]
+
+
+@router.put("/{user_id}/company-access", response_model=UserAdminOut)
+def set_company_access(user_id: int, body: CompanyAccessBody, db: Session = Depends(get_db), current: User = Depends(require_admin)):
+    """Главный админ открывает пользователю другие компании. В каждой создаётся зеркальная учётная запись."""
+    if not current.is_main_admin:
+        raise HTTPException(status_code=403, detail="Доступ к другим компаниям выдаёт только главный админ")
+    user = db.query(User).filter(User.id == user_id, User.company_slug == get_request_company()).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.role == "admin":
+        raise HTTPException(status_code=400, detail="Для админа доступ к организациям задаётся в карточке (переключатель организаций)")
+    if user.linked_from_company:
+        raise HTTPException(status_code=400, detail=f"Это зеркальная учётная запись — доступ меняется в «домашней» компании ({user.linked_from_company})")
+    try:
+        new = ca.normalize_granted(body.slugs, user.company_slug)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    previous = ca.parse_slugs(user.granted_company_slugs)
+    user.granted_company_slugs = json.dumps(new) if new else None
+    db.commit()
+    ca.sync_company_group(user, previous)
+    db.refresh(user)
+    return user
+
+
 @router.post("", response_model=UserAdminOut)
-def create_user(data: UserCreate, db: Session = Depends(get_db), _=Depends(require_admin)):
+def create_user(data: UserCreate, db: Session = Depends(get_db), current: User = Depends(require_admin)):
+    _guard_company_fields(data, current)
     email_norm = normalize_email(str(data.email))
     if (
         db.query(User)
@@ -563,6 +601,17 @@ def _check_email_change_tenant_unique(db: Session, user: User, data: UserUpdate)
         raise HTTPException(status_code=400, detail="Email уже зарегистрирован")
 
 
+def _sync_mirrors(user: User) -> None:
+    """Пароль, роль, статус и права «домашней» учётки копируются в зеркала других компаний."""
+    if user.role == "admin" or user.linked_from_company or not user.granted_company_slugs:
+        return
+    try:
+        ca.sync_company_group(user)
+    except Exception:  # зеркала не должны ломать сохранение основной карточки
+        import logging
+        logging.getLogger(__name__).exception("Не удалось обновить зеркальные учётные записи")
+
+
 def _sync_admin_company_access(db: Session, user: User, data: UserUpdate, previous_role: Optional[str]) -> None:
     """Только admin: ограничение переключателя организаций; NULL = все (как раньше)."""
     unset = data.model_dump(exclude_unset=True)
@@ -624,7 +673,8 @@ def _sync_accountant_finance_access(user: User, data: UserUpdate) -> None:
 
 
 @router.put("/{user_id}", response_model=UserAdminOut)
-def update_user(user_id: int, data: UserUpdate, db: Session = Depends(get_db), _=Depends(require_admin)):
+def update_user(user_id: int, data: UserUpdate, db: Session = Depends(get_db), current: User = Depends(require_admin)):
+    _guard_company_fields(data, current)
     user = db.query(User).filter(User.id == user_id, User.company_slug == get_request_company()).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -641,11 +691,13 @@ def update_user(user_id: int, data: UserUpdate, db: Session = Depends(get_db), _
     _sync_admin_telegram_prefs(db, user, data)
     db.commit()
     db.refresh(user)
+    _sync_mirrors(user)
     return user
 
 
 @router.patch("/{user_id}", response_model=UserAdminOut)
-def patch_user(user_id: int, data: UserUpdate, db: Session = Depends(get_db), _=Depends(require_admin)):
+def patch_user(user_id: int, data: UserUpdate, db: Session = Depends(get_db), current: User = Depends(require_admin)):
+    _guard_company_fields(data, current)
     user = db.query(User).filter(User.id == user_id, User.company_slug == get_request_company()).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -662,6 +714,7 @@ def patch_user(user_id: int, data: UserUpdate, db: Session = Depends(get_db), _=
     _sync_admin_telegram_prefs(db, user, data)
     db.commit()
     db.refresh(user)
+    _sync_mirrors(user)
     return user
 
 
@@ -723,6 +776,7 @@ def delete_user(user_id: int, db: Session = Depends(get_db), _=Depends(require_a
         raise HTTPException(status_code=404, detail="User not found")
     user.is_active = False
     db.commit()
+    _sync_mirrors(user)
     return {"ok": True}
 
 

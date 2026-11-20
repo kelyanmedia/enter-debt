@@ -50,6 +50,11 @@ interface User {
   multi_company_access?: boolean
   /** Только админ: какие организации в переключателе; undefined/null = все (как раньше). */
   admin_accessible_company_slugs?: string[] | null
+  /** Другие компании, куда главный админ дал доступ (переключатель без повторного входа). */
+  granted_company_slugs?: string[] | null
+  /** Главный админ — единственный, кто выдаёт доступ к другим компаниям. */
+  is_main_admin?: boolean
+  linked_from_company?: string | null
   /** Только сотрудник: рекламный бюджет клиента — в P&L учитывается только доля «услуга». */
   is_ad_budget_employee?: boolean
   team_expense_control_enabled?: boolean
@@ -71,6 +76,8 @@ interface AuthCtx {
   companies: CompanyOption[]
   /** Список для переключателя (у админа может быть уже полного списка). */
   workspaceCompanies: CompanyOption[]
+  /** Можно ли переключать компанию (иначе в боковой панели просто название). */
+  canSwitchCompany: boolean
   login: (email: string, password: string, remember: boolean) => Promise<User>
   logout: () => void
   refreshUser: () => Promise<void>
@@ -94,11 +101,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [companies, setCompanies] = useState<CompanyOption[]>(FALLBACK_COMPANIES)
 
   const workspaceCompanies = useMemo(() => {
-    if (!user || user.role !== 'admin') return companies
-    const slugs = user.admin_accessible_company_slugs
-    if (slugs == null || slugs.length === 0) return companies
-    return companies.filter((c) => slugs.includes(c.slug))
-  }, [companies, user])
+    if (!user) return companies
+    if (user.role === 'admin') {
+      const slugs = user.admin_accessible_company_slugs
+      if (slugs == null || slugs.length === 0) return companies
+      return companies.filter((c) => slugs.includes(c.slug))
+    }
+    if (user.role === 'employee' && user.multi_company_access === true) return companies
+    const granted = user.granted_company_slugs ?? []
+    // Остальные видят только свою компанию и те, что открыл главный админ
+    return companies.filter((c) => c.slug === companySlug || granted.includes(c.slug))
+  }, [companies, user, companySlug])
+
+  const canSwitchCompany = workspaceCompanies.length > 1
 
   const applyMeError = useCallback((err: unknown, slug: string) => {
     if (axios.isAxiosError(err) && err.response?.status === 401) {
@@ -194,7 +209,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const switchCompany = useCallback(
     async (slug: string) => {
       if (!slug || slug === getCompanySlug()) return
-      if (user?.role === 'employee' && user.multi_company_access !== true) return
+      const grantedList = user?.granted_company_slugs ?? []
+      if (
+        user &&
+        user.role !== 'admin' &&
+        !(user.role === 'employee' && user.multi_company_access === true) &&
+        !grantedList.includes(slug)
+      ) {
+        return
+      }
       if (
         user?.role === 'admin' &&
         user.admin_accessible_company_slugs != null &&
@@ -202,6 +225,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         !user.admin_accessible_company_slugs.includes(slug)
       ) {
         return
+      }
+      // Нет токена для этой компании — просим сервер выдать его (доступ открыт главным админом), без повторного входа.
+      if (!getTokenForSlug(slug)) {
+        try {
+          const r = await api.post<{ access_token: string }>('auth/switch-company', { slug })
+          saveTokenForSlug(slug, r.data.access_token, true)
+        } catch {
+          /* нет доступа или учётки — ниже уйдём на экран входа */
+        }
       }
       persistCompanySlug(slug)
       setCompanySlugState(slug)
@@ -231,7 +263,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false)
       }
     },
-    [router, user?.role, user?.multi_company_access, user?.admin_accessible_company_slugs]
+    [router, user, user?.role, user?.multi_company_access, user?.admin_accessible_company_slugs]
   )
 
   return (
@@ -244,6 +276,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         companySlug,
         companies,
         workspaceCompanies,
+        canSwitchCompany,
         login,
         logout,
         refreshUser,

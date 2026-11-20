@@ -137,6 +137,41 @@ def login_json(data: LoginRequest, db: Session = Depends(get_db)):
     return perform_json_login(data, db)
 
 
+class SwitchCompanyRequest(BaseModel):
+    slug: str
+
+
+@router.post("/switch-company", response_model=Token)
+def switch_company(body: SwitchCompanyRequest, current_user: User = Depends(get_current_user)):
+    """Переключение на другую компанию без повторного ввода пароля.
+
+    Разрешено, если главный админ открыл эту компанию пользователю (или админу — по его списку организаций).
+    Токен выдаётся для учётной записи с тем же email в целевой компании.
+    """
+    from app.core import company_access as ca
+    from app.core.companies import normalize_company_slug
+    from app.db.database import is_registered_company_slug
+
+    slug = normalize_company_slug(body.slug)
+    if not is_registered_company_slug(slug) or slug == current_user.company_slug:
+        raise HTTPException(status_code=400, detail="Неизвестная или текущая организация")
+    if current_user.role == "admin":
+        raw = current_user.admin_accessible_company_slugs
+        allowed = ca.parse_slugs(raw) if raw else None
+        if allowed and slug not in allowed:
+            raise HTTPException(status_code=403, detail="Нет доступа к этой организации")
+    elif slug not in ca.reachable_slugs(current_user):
+        raise HTTPException(status_code=403, detail="Нет доступа к этой организации")
+    target = ca.find_account_in_company(current_user.email, slug)
+    if target is None or target.web_access is False:
+        raise HTTPException(status_code=403, detail="В этой организации нет активной учётной записи")
+    return Token(
+        access_token=create_access_token(data={"sub": str(target.id)}),
+        token_type="bearer",
+        user=UserOut.model_validate(target),
+    )
+
+
 @router.get("/me", response_model=UserOut)
 def get_me(current_user: User = Depends(get_current_user)):
     return current_user
