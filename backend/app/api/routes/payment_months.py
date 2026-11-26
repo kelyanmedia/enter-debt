@@ -371,9 +371,12 @@ async def mark_act_issued(
     payment_id: int,
     month_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin),
+    current_user: User = Depends(get_current_user),
 ):
     """Фиксация «Акт выставлен» — независимо от оплаты. Уведомление бухгалтерии: Акт + кнопка «Добавить»."""
+    # Acts are issued by managers and by accounting/finance as well (the button is shown to all of them).
+    if current_user.role not in ("admin", "manager", "administration", "accountant", "financier"):
+        raise HTTPException(status_code=403, detail="Недостаточно прав, чтобы отметить акт")
     pay = _require_payment_not_trashed(load_payment(db, payment_id))
     assert_payment_access(db, current_user, pay)
     pm = db.query(PaymentMonth).filter(

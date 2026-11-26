@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/router'
 import { useAuth } from '@/context/AuthContext'
 import Layout from '@/components/Layout'
-import { PageHeader, Card, Th, Td, PartnerAvatar, statusBadge, formatAmount, formatMoneyNumber, formatDate, daysLeft, daysLeftSortKey, BtnPrimary, BtnOutline, BtnIconEdit, BtnIconDelete, Modal, ConfirmModal, Field, Input, Select, Empty, MoneyInput } from '@/components/ui'
+import { PageHeader, Card, Th, Td, PartnerAvatar, statusBadge, formatAmount, formatMoneyNumber, formatDate, daysLeft, daysLeftSortKey, BtnPrimary, BtnOutline, BtnIconEdit, BtnIconDelete, Modal, ConfirmModal, Field, Input, Select, Empty, MoneyInput, PaymentOptionCombobox } from '@/components/ui'
 import api from '@/lib/api'
 import {
   type CompanyPaymentsUi,
@@ -800,6 +800,9 @@ export default function PaymentsPage() {
       setDrawerMonths(prev => prev.map(m => m.id === monthId ? r.data : m))
       setMonthSaved(monthId)
       setTimeout(() => setMonthSaved(null), 3000)
+      await syncDrawerPayment(drawer.id)
+    } catch (e: unknown) {
+      alert(formatApiError(e))
     } finally {
       setConfirmingAct(null)
     }
@@ -1960,10 +1963,13 @@ export default function PaymentsPage() {
       >
         {error && <div style={{ background: '#fef0f0', color: '#e84040', borderRadius: 8, padding: '9px 12px', fontSize: 13, marginBottom: 14 }}>{error}</div>}
         <Field label="Партнёр *">
-          <Select value={form.partner_id} onChange={e => setForm(f => ({ ...f, partner_id: e.target.value }))}>
-            <option value="">Выберите партнёра</option>
-            {partners.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </Select>
+          <PaymentOptionCombobox
+            value={String(form.partner_id ?? '')}
+            onChange={id => setForm(f => ({ ...f, partner_id: id }))}
+            options={partners.map(p => ({ id: p.id, label: p.name }))}
+            emptyLabel="Выберите партнёра"
+            searchPlaceholder="Поиск партнёра по названию…"
+          />
         </Field>
         <Field label="Линия">
           <Select value={form.project_category} onChange={e => applyCategoryChange(e.target.value)}>
