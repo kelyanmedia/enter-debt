@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useCallback, useState, type ChangeEvent } from 'react'
+import { ReactNode, useEffect, useCallback, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useRouter } from 'next/router'
 import Link from 'next/link'
@@ -225,30 +225,51 @@ function SettingsTabs() {
 
 function CompanyWorkspaceSelect({ readOnly }: { readOnly?: boolean }) {
   const { workspaceCompanies, companySlug, switchCompany } = useAuth()
-  const onChange = useCallback(
-    (e: ChangeEvent<HTMLSelectElement>) => {
-      void switchCompany(e.target.value)
-    },
-    [switchCompany]
-  )
+  const [open, setOpen] = useState(false)
+  const [shown, setShown] = useState(false)
+  const [pos, setPos] = useState({ left: 0, top: 0, width: 240 })
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const label = workspaceCompanies.find((c) => c.slug === companySlug)?.name ?? companyDisplayName(companySlug)
+
+  const close = useCallback(() => {
+    setShown(false)
+    window.setTimeout(() => setOpen(false), 140)
+  }, [])
+
+  const toggle = () => {
+    if (open) return close()
+    const r = btnRef.current?.getBoundingClientRect()
+    // Список открывается под кнопкой с отступом и не уже 240px; fixed — чтобы его не обрезал сайдбар
+    if (r) setPos({ left: Math.max(8, r.left - 44), top: r.bottom + 10, width: Math.max(240, r.width + 44) })
+    setOpen(true)
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => setShown(true)))
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (!panelRef.current?.contains(t) && !btnRef.current?.contains(t)) close()
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('resize', close)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', close)
+    }
+  }, [open, close])
+
   if (readOnly) {
     return (
       <div
         title="Компания закреплена за этим входом. Переключение включает администратор, если вы работаете с несколькими компаниями (у каждой свои задачи и выплаты)."
         style={{
-          marginTop: 4,
-          width: '100%',
-          maxWidth: '100%',
-          fontSize: 11.5,
-          fontWeight: 600,
-          color: '#5c6378',
-          border: '1px solid #e8e9ef',
-          borderRadius: 8,
-          padding: '6px 8px',
-          background: '#f8fafc',
-          fontFamily: 'inherit',
-          lineHeight: 1.35,
+          marginTop: 4, width: '100%', maxWidth: '100%', fontSize: 11.5, fontWeight: 600, color: '#5c6378',
+          border: '1px solid #e8e9ef', borderRadius: 8, padding: '6px 8px', background: '#f8fafc', fontFamily: 'inherit', lineHeight: 1.35,
         }}
       >
         {label}
@@ -256,31 +277,80 @@ function CompanyWorkspaceSelect({ readOnly }: { readOnly?: boolean }) {
     )
   }
   return (
-    <select
-      value={companySlug}
-      onChange={onChange}
-      aria-label="Организация"
-      style={{
-        marginTop: 4,
-        width: '100%',
-        maxWidth: '100%',
-        fontSize: 11.5,
-        fontWeight: 600,
-        color: '#5c6378',
-        border: '1px solid #e8e9ef',
-        borderRadius: 8,
-        padding: '5px 8px',
-        background: '#fafbfc',
-        cursor: 'pointer',
-        fontFamily: 'inherit',
-      }}
-    >
-      {workspaceCompanies.map((c) => (
-        <option key={c.slug} value={c.slug}>
-          {c.name}
-        </option>
-      ))}
-    </select>
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        onClick={toggle}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Организация"
+        style={{
+          marginTop: 4, width: '100%', maxWidth: '100%', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600,
+          color: '#1a1d23', border: open ? '1px solid #1a6b3c' : '1px solid #e8e9ef', borderRadius: 9, padding: '7px 10px',
+          background: open ? '#f0faf4' : '#fafbfc', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
+          boxShadow: open ? '0 0 0 3px rgba(26,107,60,.12)' : 'none', transition: 'border-color .15s, background .15s, box-shadow .15s',
+        }}
+      >
+        <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden style={{ flexShrink: 0, transition: 'transform .2s ease', transform: open && shown ? 'rotate(180deg)' : 'none' }}>
+          <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="#64748b" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          ref={panelRef}
+          role="listbox"
+          aria-label="Организация"
+          style={{
+            position: 'fixed', left: pos.left, top: pos.top, width: pos.width, zIndex: 400, background: '#fff',
+            border: '1px solid #e8e9ef', borderRadius: 14, padding: 6, boxShadow: '0 18px 44px rgba(15,23,42,.16), 0 2px 8px rgba(15,23,42,.06)',
+            transformOrigin: 'top left', opacity: shown ? 1 : 0, transform: shown ? 'translateY(0) scale(1)' : 'translateY(-8px) scale(.97)',
+            transition: 'opacity .16s ease, transform .2s cubic-bezier(.2,.9,.3,1.15)',
+          }}
+        >
+          <div style={{ fontSize: 10, fontWeight: 600, color: '#8a8fa8', letterSpacing: '.07em', textTransform: 'uppercase', padding: '6px 10px 6px' }}>
+            Компания
+          </div>
+          {workspaceCompanies.map((c, i) => {
+            const on = c.slug === companySlug
+            return (
+              <button
+                key={c.slug}
+                type="button"
+                role="option"
+                aria-selected={on}
+                onClick={() => { close(); if (!on) void switchCompany(c.slug) }}
+                onMouseEnter={(e) => { if (!on) e.currentTarget.style.background = '#f5f6fa' }}
+                onMouseLeave={(e) => { if (!on) e.currentTarget.style.background = 'transparent' }}
+                style={{
+                  width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '10px 10px', border: 'none', borderRadius: 10,
+                  background: on ? '#e8f5ee' : 'transparent', color: on ? '#1a6b3c' : '#1a1d23', fontSize: 14.5, fontWeight: on ? 700 : 500,
+                  cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
+                  opacity: shown ? 1 : 0, transform: shown ? 'none' : 'translateY(-4px)',
+                  transition: `opacity .18s ease ${40 + i * 35}ms, transform .22s ease ${40 + i * 35}ms, background .12s`,
+                }}
+              >
+                <span
+                  style={{
+                    width: 28, height: 28, borderRadius: 8, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: 12, fontWeight: 700, background: on ? '#1a6b3c' : '#eef0f4', color: on ? '#fff' : '#64748b',
+                  }}
+                >
+                  {c.name.replace(/^Enter Group\s+/i, '').charAt(0).toUpperCase()}
+                </span>
+                <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                {on && (
+                  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden style={{ flexShrink: 0 }}>
+                    <path d="M3.5 8.5 6.5 11.5 12.5 5" fill="none" stroke="#1a6b3c" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </>
   )
 }
 
