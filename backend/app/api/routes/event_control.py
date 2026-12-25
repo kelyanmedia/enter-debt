@@ -18,7 +18,10 @@ from app.core import event_ai, event_checks
 from app.core.security import get_current_user
 from app.db.database import get_db, get_request_company, open_session_for_company, set_company_context
 from app.models.company_setting import CompanySetting
+from app.core.whiteway_import import norm_name
 from app.models.event_control import EventDocument, EventLineLog, EventLineMark, EventProject
+from app.models.partner import Partner
+from app.models.payment import Payment, PaymentMonth
 from app.models.user import User
 
 log = logging.getLogger(__name__)
@@ -68,7 +71,8 @@ def _doc_out(d: EventDocument, full: bool = False) -> Dict[str, Any]:
         "tokens_in": d.tokens_in, "tokens_out": d.tokens_out,
     }
     if full:
-        out.update(report=_loads(d.report_json, []), issues=issues, data=_loads(d.data_json, None))
+        out.update(report=_loads(d.report_json, []), issues=issues, data=_loads(d.data_json, None),
+                   proposal=_loads(d.proposal_json, None), applied=_loads(d.applied_json, None))
     return out
 
 
@@ -208,16 +212,17 @@ def _process(slug: str, doc_id: int, api_key: str, model: str) -> None:
                 issues.append({"level": "info", "code": "ai_note", "text": f"Замечание ИИ: {note}"})
 
             _set_stage(db, doc, "saving")
-            project, created = _resolve_project(db, slug, data)
-            doc.project_id = project.id
+            # В систему ничего не пишем: готовим предложение и ждём подтверждения пользователя.
             doc.kind = data.get("kind")
             doc.summary = data.get("summary")
             doc.data_json = json.dumps(data, ensure_ascii=False)
             doc.issues_json = json.dumps(issues, ensure_ascii=False)
-            doc.report_json = json.dumps(_build_report(data, project, created, issues, sheets, rows), ensure_ascii=False)
-            doc.status, doc.stage = "done", "done"
-            db.flush()
-            _carry_marks(db, doc)
+            doc.report_json = json.dumps([
+                {"title": "Файл прочитан", "detail": f"Листов: {sheets}, заполненных строк: {rows}"},
+                {"title": f"Тип файла: {KIND_LABELS.get(doc.kind or '', doc.kind)}", "detail": data.get("summary") or ""},
+            ], ensure_ascii=False)
+            doc.proposal_json = json.dumps(_make_proposal(db, slug, data), ensure_ascii=False)
+            doc.status, doc.stage = "review", "review"
         except event_ai.EventAIError as e:
             db.rollback()
             doc.status, doc.error = "error", str(e)
@@ -252,7 +257,13 @@ def list_documents(db: Session = Depends(get_db), user: User = Depends(get_curre
     _ensure(db, user)
     rows = db.query(EventDocument).filter(EventDocument.company_slug == _slug()).order_by(EventDocument.id.desc()).limit(100).all()
     names = {p.id: p.name for p in db.query(EventProject).filter(EventProject.company_slug == _slug()).all()}
-    return [{**_doc_out(d), "project_name": names.get(d.project_id)} for d in rows]
+    out = []
+    for d in rows:
+        name = names.get(d.project_id)
+        if not name and d.status in ("review", "rejected"):
+            name = ((_loads(d.proposal_json, {}) or {}).get("project") or {}).get("name")
+        out.append({**_doc_out(d), "project_name": name})
+    return out
 
 
 @router.post("/upload")
@@ -296,11 +307,7 @@ def _get_doc(db: Session, doc_id: int) -> EventDocument:
 def get_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     _ensure(db, user)
     d = _get_doc(db, doc_id)
-    out = _doc_out(d, full=True)
-    if d.project_id:
-        p = db.query(EventProject).filter(EventProject.id == d.project_id).first()
-        out["project_name"] = p.name if p else None
-    return out
+    return _doc_full(db, d)
 
 
 @router.post("/documents/{doc_id}/retry")
@@ -366,6 +373,487 @@ def delete_document(doc_id: int, db: Session = Depends(get_db), user: User = Dep
     db.delete(d)
     db.commit()
     return {"ok": True}
+
+
+# ---------- Черновик: проверка и подтверждение перед добавлением в систему ----------
+
+_PROJECT_TEXT = {"name": 300, "client": 300, "brand": 300, "event_date": 120, "manager": 200, "contract_no": 200}
+
+
+def _partners(db: Session, slug: str) -> List[Partner]:
+    return (
+        db.query(Partner)
+        .filter(Partner.company_slug == slug, Partner.is_deleted == False, Partner.trashed_at.is_(None))  # noqa: E712
+        .order_by(Partner.name).all()
+    )
+
+
+def _find_partner(db: Session, slug: str, name: str) -> Optional[Partner]:
+    key = norm_name(name or "")
+    return next((p for p in _partners(db, slug) if norm_name(p.name) == key), None) if key else None
+
+
+def _live_payment(db: Session, slug: str, payment_id: Optional[int]) -> Optional[Payment]:
+    if not payment_id:
+        return None
+    return db.query(Payment).filter(Payment.id == payment_id, Payment.company_slug == slug, Payment.trashed_at.is_(None)).first()
+
+
+def _suggest_amount(data: Dict[str, Any], variant_name: Optional[str] = None) -> Dict[str, Any]:
+    """Сумма проекта для системы: для сметы — итог выбранного варианта с АК и НДС, для расходника — сумма договора."""
+    if data.get("kind") == "estimate":
+        variants = data.get("variants") or []
+        v = next((x for x in variants if x.get("name") == variant_name), variants[0] if variants else None)
+        if v:
+            sums = event_checks.variant_sums(v)
+            return {"amount": sums["grand_total"] or sums["lines_subtotal"], "vat": sums["vat"] > 0, "variant": v.get("name")}
+    info = data.get("project") or {}
+    return {"amount": _num(info.get("contract_sum_vat")), "vat": _num(info.get("contract_sum_vat")) > _num(info.get("contract_sum_no_vat")) > 0, "variant": None}
+
+
+def _make_proposal(db: Session, slug: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    """Что ИИ предлагает добавить. Ничего не создаёт — только ищет совпадения с тем, что уже есть."""
+    info = data.get("project") or {}
+    name = (info.get("name") or "").strip() or "Проект без названия"
+    match: Optional[EventProject] = None
+    mid = int(data.get("match_project_id") or 0)
+    if mid:
+        match = db.query(EventProject).filter(EventProject.id == mid, EventProject.company_slug == slug).first()
+    if not match:
+        match = next((p for p in db.query(EventProject).filter(EventProject.company_slug == slug).all()
+                      if p.name.strip().lower() == name.lower()), None)
+    sug = _suggest_amount(data)
+    project = {
+        "mode": "existing" if match else "new", "id": match.id if match else None, "name": match.name if match else name,
+        **{f: ((getattr(match, f) if match else None) or (info.get(f) or "").strip() or "") for f in ("client", "brand", "event_date", "manager", "contract_no")},
+        "contract_sum_vat": (_f(match.contract_sum_vat) if match else None) or _num(info.get("contract_sum_vat")) or None,
+        "contract_sum_no_vat": (_f(match.contract_sum_no_vat) if match else None) or _num(info.get("contract_sum_no_vat")) or None,
+        "main_variant": (match.main_variant if match else None) or sug["variant"],
+    }
+    client = (project["client"] or project["brand"] or "").strip()
+    linked_partner = None
+    if match and match.partner_id:
+        linked_partner = db.query(Partner).filter(Partner.id == match.partner_id, Partner.company_slug == slug).first()
+    found = linked_partner or _find_partner(db, slug, client)
+    partner = (
+        {"mode": "existing", "id": found.id, "name": found.name} if found
+        else {"mode": "new", "id": None, "name": client} if client
+        else {"mode": "skip", "id": None, "name": ""}
+    )
+    pay = _live_payment(db, slug, match.payment_id) if match else None
+    system = (
+        {"mode": "linked", "payment_id": pay.id, "description": pay.description, "amount": _f(pay.amount), "vat": float(pay.vat_rate or 0) > 0} if pay
+        else {"mode": "new" if sug["amount"] > 0 and partner["mode"] != "skip" else "skip", "payment_id": None,
+              "description": name[:300], "amount": sug["amount"], "vat": sug["vat"]}
+    )
+    return {"project": project, "partner": partner, "system": system}
+
+
+def _clean_proposal(db: Session, slug: str, raw: Dict[str, Any], old: Dict[str, Any]) -> Dict[str, Any]:
+    """Правки пользователя → проверенное предложение. Неизвестные поля отбрасываем, ссылки проверяем."""
+    rp, rpa, rs = (raw.get("project") or {}), (raw.get("partner") or {}), (raw.get("system") or {})
+    project: Dict[str, Any] = {"mode": "existing" if rp.get("mode") == "existing" else "new", "id": None}
+    if project["mode"] == "existing":
+        ep = db.query(EventProject).filter(EventProject.id == int(rp.get("id") or 0), EventProject.company_slug == slug).first()
+        if not ep:
+            raise HTTPException(status_code=400, detail="Выберите проект из списка или создайте новый")
+        project["id"] = ep.id
+    for f, limit in _PROJECT_TEXT.items():
+        project[f] = str(rp.get(f) or "").strip()[:limit]
+    if not project["name"]:
+        raise HTTPException(status_code=400, detail="Название проекта не может быть пустым")
+    for f in ("contract_sum_vat", "contract_sum_no_vat"):
+        project[f] = _num(rp.get(f)) or None
+    project["main_variant"] = str(rp.get("main_variant") or "").strip()[:200] or None
+
+    mode = rpa.get("mode") if rpa.get("mode") in ("existing", "new", "skip") else "skip"
+    partner: Dict[str, Any] = {"mode": mode, "id": None, "name": str(rpa.get("name") or "").strip()[:200]}
+    if mode == "existing":
+        pt = db.query(Partner).filter(Partner.id == int(rpa.get("id") or 0), Partner.company_slug == slug,
+                                      Partner.is_deleted == False, Partner.trashed_at.is_(None)).first()  # noqa: E712
+        if not pt:
+            raise HTTPException(status_code=400, detail="Выберите партнёра из списка")
+        partner.update(id=pt.id, name=pt.name)
+    elif mode == "new" and not partner["name"]:
+        raise HTTPException(status_code=400, detail="Укажите название нового партнёра")
+
+    old_sys = old.get("system") or {}
+    smode = rs.get("mode") if rs.get("mode") in ("new", "skip", "linked") else "skip"
+    if smode == "linked" and not (old_sys.get("mode") == "linked" and project["id"] == (old.get("project") or {}).get("id")):
+        smode = "skip"  # «уже привязан» верно только для того проекта, для которого это нашла система
+    system: Dict[str, Any] = {
+        "mode": smode, "payment_id": old_sys.get("payment_id") if smode == "linked" else None,
+        "description": str(rs.get("description") or project["name"]).strip()[:300], "amount": _num(rs.get("amount")), "vat": bool(rs.get("vat")),
+    }
+    if smode == "new":
+        if partner["mode"] == "skip":
+            raise HTTPException(status_code=400, detail="Чтобы создать проект в системе, выберите или создайте партнёра")
+        if system["amount"] <= 0:
+            raise HTTPException(status_code=400, detail="Укажите сумму проекта больше нуля или отключите создание проекта в системе")
+    return {"project": project, "partner": partner, "system": system, "edited": True}
+
+
+_LINE_TEXT = ("group", "section", "name", "unit", "comment")
+_LINE_NUM = ("unit_price", "total", "fact_total")
+_EXP_TEXT = ("contractor", "subject", "contract_no", "contract_date")
+
+
+def _merge_data(orig: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
+    """Правки строк. Клиент присылает строки (с номером row); удалённых строк в списке просто нет.
+
+    Меняются только редактируемые поля; итоги файла (totals) не трогаем — сверка покажет расхождение, если оно появилось.
+    """
+    data = json.loads(json.dumps(orig))
+    if isinstance(patch.get("variants"), list):
+        by_name = {v.get("name"): v for v in patch["variants"] if isinstance(v, dict)}
+        for v in data.get("variants") or []:
+            pv = by_name.get(v.get("name"))
+            if not pv or not isinstance(pv.get("lines"), list):
+                continue
+            src = {l.get("row"): l for l in v.get("lines") or []}
+            out = []
+            for pl in pv["lines"]:
+                base = src.get(pl.get("row")) if isinstance(pl, dict) else None
+                if base is None:
+                    continue
+                line = dict(base)
+                for f in _LINE_TEXT:
+                    if f in pl:
+                        line[f] = str(pl.get(f) or "")[:500]
+                for f in _LINE_NUM:
+                    if f in pl:
+                        line[f] = _num(pl.get(f))
+                out.append(line)
+            v["lines"] = out
+    if isinstance(patch.get("expenses"), list):
+        src = {e.get("row"): e for e in data.get("expenses") or []}
+        out = []
+        for pe in patch["expenses"]:
+            base = src.get(pe.get("row")) if isinstance(pe, dict) else None
+            if base is None:
+                continue
+            line = dict(base)
+            for f in _EXP_TEXT:
+                if f in pe:
+                    line[f] = str(pe.get(f) or "")[:500]
+            for f in [k for k in base.keys() if isinstance(base.get(k), (int, float)) and k != "row"]:
+                if f in pe:
+                    line[f] = _num(pe.get(f))
+            out.append(line)
+        data["expenses"] = out
+    return data
+
+
+def _review_options(db: Session, slug: str, d: EventDocument) -> Dict[str, Any]:
+    data = _loads(d.data_json, {}) or {}
+    return {
+        "projects": [
+            {"id": p.id, "name": p.name, "client": p.client, "event_date": p.event_date, "partner_id": p.partner_id,
+             "linked": bool(_live_payment(db, slug, p.payment_id))}
+            for p in db.query(EventProject).filter(EventProject.company_slug == slug).order_by(EventProject.id.desc()).all()
+        ],
+        "partners": [{"id": p.id, "name": p.name} for p in _partners(db, slug)],
+        "variants": [
+            {"name": v.get("name"), **{k: s[k] for k in ("lines_subtotal", "grand_total", "vat")}, "amount": s["grand_total"] or s["lines_subtotal"]}
+            for v in data.get("variants") or [] for s in [event_checks.variant_sums(v)]
+        ],
+        "expense_sums": event_checks.expense_sums(data) if d.kind == "expense_sheet" else None,
+    }
+
+
+def _system_links(db: Session, slug: str, p: Optional[EventProject]) -> Optional[Dict[str, Any]]:
+    """Что у проекта мероприятия есть в основной системе — для блока «Партнёр и проект в системе»."""
+    if not p:
+        return None
+    partner = db.query(Partner).filter(Partner.id == p.partner_id, Partner.company_slug == slug).first() if p.partner_id else None
+    pay = _live_payment(db, slug, p.payment_id)
+    suggest = _find_partner(db, slug, p.client or p.brand or "") if not partner else None
+    return {
+        "project_id": p.id, "project_name": p.name, "client": p.client or p.brand or "",
+        "partner": {"id": partner.id, "name": partner.name} if partner else None,
+        "payment": {"id": pay.id, "description": pay.description, "amount": _f(pay.amount)} if pay else None,
+        "suggest_partner": {"id": suggest.id, "name": suggest.name} if suggest else None,
+    }
+
+
+def _doc_full(db: Session, d: EventDocument) -> Dict[str, Any]:
+    out = _doc_out(d, full=True)
+    slug = d.company_slug
+    p = db.query(EventProject).filter(EventProject.id == d.project_id).first() if d.project_id else None
+    out["project_name"] = p.name if p else ((out.get("proposal") or {}).get("project") or {}).get("name")
+    if d.status == "review":
+        out["options"] = _review_options(db, slug, d)
+    if d.status == "done":
+        out["system"] = _system_links(db, slug, p)
+        out["options"] = {"partners": [{"id": x.id, "name": x.name} for x in _partners(db, slug)],
+                          "suggest": _suggest_amount(_loads(d.data_json, {}) or {}, p.main_variant if p else None)}
+    return out
+
+
+def _link_system(db: Session, slug: str, project: EventProject, partner: Dict[str, Any], system: Dict[str, Any],
+                 user: User, source: str) -> Dict[str, Any]:
+    """Привязывает проект мероприятия к партнёру и проекту основной системы; создаёт их, если попросили."""
+    created: Dict[str, Any] = {"partner_created": None, "payment_created": None}
+    if partner.get("mode") == "existing":
+        project.partner_id = partner["id"]
+    elif partner.get("mode") == "new":
+        found = _find_partner(db, slug, partner["name"])  # тот же партнёр мог появиться, пока файл ждал подтверждения
+        if not found:
+            found = Partner(company_slug=slug, name=partner["name"], partner_type="A", status="active",
+                            manager_id=user.id if user.role == "manager" else None, comment=f"Создан из раздела Events: {source}")
+            db.add(found)
+            db.flush()
+            created["partner_created"] = found.id
+        project.partner_id = found.id
+    if system.get("mode") == "new":
+        if not project.partner_id:
+            raise HTTPException(status_code=400, detail="Чтобы создать проект в системе, выберите или создайте партнёра")
+        if _live_payment(db, slug, project.payment_id):
+            raise HTTPException(status_code=400, detail="У этого мероприятия уже есть проект в системе")
+        vat = bool(system.get("vat"))
+        pay = Payment(
+            company_slug=slug, partner_id=project.partner_id, payment_type="one_time", description=system["description"][:300],
+            amount=_num(system.get("amount")), vat_rate=12 if vat else 0, vat_included_in_amount=vat, status="pending",
+            project_category="events", notify_accounting=False, billing_notes=f"Создан из раздела Events: {source}",
+        )
+        db.add(pay)
+        db.flush()
+        project.payment_id = pay.id
+        created["payment_created"] = pay.id
+    db.flush()
+    return created
+
+
+def _apply_draft(db: Session, d: EventDocument, user: User) -> None:
+    slug = d.company_slug
+    prop = _loads(d.proposal_json, None)
+    data = _loads(d.data_json, None)
+    if not prop or not data:
+        raise HTTPException(status_code=400, detail="У файла нет данных для добавления. Разберите его заново.")
+    pp = prop["project"]
+    created_project = pp.get("mode") != "existing"
+    if created_project:
+        project = EventProject(company_slug=slug, name=pp["name"])
+        db.add(project)
+    else:
+        project = db.query(EventProject).filter(EventProject.id == pp.get("id"), EventProject.company_slug == slug).first()
+        if not project:
+            raise HTTPException(status_code=400, detail="Выбранный проект удалён. Выберите другой или создайте новый.")
+    before = {f: getattr(project, f) for f in (*_PROJECT_TEXT, "contract_sum_vat", "contract_sum_no_vat", "main_variant")}
+    before = {k: (float(v) if hasattr(v, "quantize") else v) for k, v in before.items()}
+    # Пользователь видел и подтвердил эти поля — записываем как есть; пустое поле существующий проект не затирает.
+    for f in _PROJECT_TEXT:
+        val = (pp.get(f) or "").strip()
+        if val or created_project:
+            setattr(project, f, val or None if f != "name" else val)
+    for f in ("contract_sum_vat", "contract_sum_no_vat"):
+        if pp.get(f):
+            setattr(project, f, pp[f])
+    if d.kind == "estimate" and pp.get("main_variant"):
+        project.main_variant = pp["main_variant"]
+    db.flush()
+    had_partner, had_payment = project.partner_id, project.payment_id
+    created = _link_system(db, slug, project, prop.get("partner") or {}, prop.get("system") or {}, user, d.filename)
+    d.project_id = project.id
+    issues = _loads(d.issues_json, [])
+    head = _loads(d.report_json, [])[:2]
+    steps = head + _build_report(data, project, created_project, issues, 0, 0)[2:]
+    partner = db.query(Partner).filter(Partner.id == project.partner_id).first() if project.partner_id else None
+    if partner:
+        steps.insert(3, {"title": f"Партнёр «{partner.name}» — {'создан новый' if created['partner_created'] else 'привязан существующий'}",
+                         "detail": "Раздел «Партнёры» основной системы", "link": "/partners", "link_label": "Партнёры"})
+    pay = _live_payment(db, slug, project.payment_id)
+    if pay:
+        steps.insert(4 if partner else 3, {
+            "title": f"Проект в системе «{pay.description}» — {'создан' if created['payment_created'] else 'уже был привязан'}",
+            "detail": f"Сумма {event_checks.fmt(_f(pay.amount) or 0)} · раздел «Проекты» и дебиторка", "link": "/payments", "link_label": "Проекты",
+        })
+    d.report_json = json.dumps(steps, ensure_ascii=False)
+    d.applied_json = json.dumps({
+        "project_id": project.id, "project_created": created_project, "project_before": None if created_project else before,
+        "partner_before": had_partner, "payment_before": had_payment, **created,
+        "by": user.name, "at": datetime.now(timezone.utc).isoformat(),
+    }, ensure_ascii=False)
+    d.status, d.stage = "done", "done"
+    d.finished_at = datetime.now(timezone.utc)
+    db.flush()
+    _carry_marks(db, d)
+    db.add(EventLineLog(company_slug=slug, project_id=project.id, document_id=d.id, filename=d.filename,
+                        note=f"Файл «{d.filename}» подтверждён и добавлен в проект", created_by=user.name))
+
+
+def _undo_applied(db: Session, d: EventDocument, user: User) -> List[str]:
+    """Откат подтверждения: убираем ровно то, что создал этот файл. Возвращает, что осталось нетронутым и почему."""
+    slug = d.company_slug
+    ap = _loads(d.applied_json, None) or {}
+    kept: List[str] = []
+    project = db.query(EventProject).filter(EventProject.id == d.project_id, EventProject.company_slug == slug).first() if d.project_id else None
+    if ap.get("payment_created"):
+        pay = db.query(Payment).filter(Payment.id == ap["payment_created"], Payment.company_slug == slug).first()
+        if pay:
+            months = db.query(PaymentMonth).filter(PaymentMonth.payment_id == pay.id).count()
+            if months or pay.status == "paid" or pay.paid_at:
+                kept.append(f"проект в системе «{pay.description}» — по нему уже есть оплаты или график")
+            else:
+                if project and project.payment_id == pay.id:
+                    project.payment_id = ap.get("payment_before")
+                db.delete(pay)
+                db.flush()
+    if ap.get("partner_created"):
+        partner = db.query(Partner).filter(Partner.id == ap["partner_created"], Partner.company_slug == slug).first()
+        if partner:
+            used = db.query(Payment).filter(Payment.partner_id == partner.id).count()
+            others = db.query(EventProject).filter(EventProject.company_slug == slug, EventProject.partner_id == partner.id,
+                                                   EventProject.id != (project.id if project else 0)).count()
+            if used or others:
+                kept.append(f"партнёр «{partner.name}» — у него есть проекты")
+            else:
+                if project and project.partner_id == partner.id:
+                    project.partner_id = ap.get("partner_before")
+                db.delete(partner)
+                db.flush()
+    if project and not ap.get("partner_created") and "partner_before" in ap and not _live_payment(db, slug, project.payment_id):
+        project.partner_id = ap.get("partner_before")  # привязку к существующему партнёру тоже возвращаем как было
+    db.query(EventLineMark).filter(EventLineMark.document_id == d.id).delete(synchronize_session=False)
+    d.project_id = None
+    d.status, d.stage, d.applied_json, d.finished_at = "review", "review", None, None
+    d.report_json = json.dumps(_loads(d.report_json, [])[:2], ensure_ascii=False)
+    db.flush()
+    if project:
+        others = db.query(EventDocument).filter(EventDocument.project_id == project.id, EventDocument.id != d.id).count()
+        if ap.get("project_created") and not others:
+            if _live_payment(db, slug, project.payment_id):
+                kept.append(f"проект мероприятия «{project.name}» — к нему привязан проект в системе")
+            else:
+                db.query(EventLineLog).filter(EventLineLog.company_slug == slug, EventLineLog.project_id == project.id).delete(synchronize_session=False)
+                db.delete(project)
+        else:
+            for f, val in (ap.get("project_before") or {}).items():
+                setattr(project, f, val)
+            db.add(EventLineLog(company_slug=slug, project_id=project.id, document_id=d.id, filename=d.filename,
+                                note=f"Добавление файла «{d.filename}» отменено", created_by=user.name))
+    db.flush()
+    return kept
+
+
+class DraftIn(BaseModel):
+    proposal: Optional[Dict[str, Any]] = None
+    data: Optional[Dict[str, Any]] = None
+
+
+def _save_draft(db: Session, d: EventDocument, body: DraftIn) -> None:
+    if d.status != "review":
+        raise HTTPException(status_code=400, detail="Править можно только файл, который ждёт подтверждения")
+    if body.data is not None:
+        data = _merge_data(_loads(d.data_json, {}) or {}, body.data)
+        if d.kind == "estimate" and not any(v.get("lines") for v in data.get("variants") or []):
+            raise HTTPException(status_code=400, detail="В смете не осталось ни одной позиции")
+        if d.kind == "expense_sheet" and not data.get("expenses"):
+            raise HTTPException(status_code=400, detail="В расходнике не осталось ни одной строки")
+        notes = [i for i in _loads(d.issues_json, []) if i.get("code") == "ai_note"]
+        d.data_json = json.dumps(data, ensure_ascii=False)
+        d.issues_json = json.dumps(event_checks.check_document(data) + notes, ensure_ascii=False)
+    if body.proposal is not None:
+        d.proposal_json = json.dumps(_clean_proposal(db, d.company_slug, body.proposal, _loads(d.proposal_json, {}) or {}), ensure_ascii=False)
+    db.flush()
+
+
+@router.put("/documents/{doc_id}/draft")
+def save_draft(doc_id: int, body: DraftIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Сохранить правки черновика (проект, партнёр, строки). В систему ничего не добавляет."""
+    _ensure(db, user)
+    d = _get_doc(db, doc_id)
+    _save_draft(db, d, body)
+    db.commit()
+    return _doc_full(db, d)
+
+
+@router.post("/documents/{doc_id}/confirm")
+def confirm_document(doc_id: int, body: DraftIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Подтвердить: добавить файл в проект и, если отмечено, создать партнёра и проект в системе. Одна транзакция."""
+    _ensure(db, user)
+    d = _get_doc(db, doc_id)
+    try:
+        _save_draft(db, d, body)
+        _apply_draft(db, d, user)
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:  # noqa: BLE001
+        log.exception("event document %s: confirm failed", doc_id)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Не добавлено — в систему ничего не записано: {e}") from e
+    return _doc_full(db, d)
+
+
+@router.post("/documents/{doc_id}/reject")
+def reject_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _ensure(db, user)
+    d = _get_doc(db, doc_id)
+    if d.status != "review":
+        raise HTTPException(status_code=400, detail="Отклонить можно только файл, который ждёт подтверждения")
+    d.status = "rejected"
+    db.commit()
+    return _doc_full(db, d)
+
+
+@router.post("/documents/{doc_id}/reopen")
+def reopen_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Вернуть отклонённый файл на проверку."""
+    _ensure(db, user)
+    d = _get_doc(db, doc_id)
+    if d.status != "rejected":
+        raise HTTPException(status_code=400, detail="На проверку можно вернуть только отклонённый файл")
+    d.status = "review"
+    db.commit()
+    return _doc_full(db, d)
+
+
+@router.post("/documents/{doc_id}/undo")
+def undo_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Отменить добавление: файл возвращается в черновик, созданное им в системе удаляется."""
+    _ensure(db, user)
+    d = _get_doc(db, doc_id)
+    if d.status != "done":
+        raise HTTPException(status_code=400, detail="Отменить можно только уже добавленный файл")
+    if not d.proposal_json:
+        # Файл добавлен до появления шага подтверждения: предложение строим по его текущему состоянию
+        d.proposal_json = json.dumps(_make_proposal(db, d.company_slug, _loads(d.data_json, {}) or {}), ensure_ascii=False)
+        if not d.applied_json:
+            others = db.query(EventDocument).filter(EventDocument.project_id == d.project_id, EventDocument.id != d.id).count()
+            d.applied_json = json.dumps({"project_id": d.project_id, "project_created": not others}, ensure_ascii=False)
+    try:
+        kept = _undo_applied(db, d, user)
+        d.proposal_json = json.dumps(_make_proposal(db, d.company_slug, _loads(d.data_json, {}) or {}), ensure_ascii=False)
+        db.commit()
+    except Exception as e:  # noqa: BLE001
+        log.exception("event document %s: undo failed", doc_id)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Отмена не выполнена — ничего не изменено: {e}") from e
+    return {**_doc_full(db, d), "kept": kept}
+
+
+class LinkIn(BaseModel):
+    partner: Dict[str, Any] = {}
+    system: Dict[str, Any] = {}
+
+
+@router.post("/projects/{project_id}/link-system")
+def link_project_to_system(project_id: int, body: LinkIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Для уже добавленного мероприятия: выбрать/создать партнёра и создать проект в основной системе."""
+    _ensure(db, user)
+    p = _get_project(db, project_id)
+    slug = _slug()
+    old = {"project": {"id": p.id}, "system": {"mode": "skip"}}
+    clean = _clean_proposal(db, slug, {"project": {"mode": "existing", "id": p.id, "name": p.name}, "partner": body.partner, "system": body.system}, old)
+    try:
+        created = _link_system(db, slug, p, clean["partner"], clean["system"], user, f"мероприятие «{p.name}»")
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    return {"links": _system_links(db, slug, p), **created}
 
 
 # ---------- Статусы оплаты по строкам ----------
@@ -634,7 +1122,18 @@ def _get_project(db: Session, project_id: int) -> EventProject:
 def list_projects(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     _ensure(db, user)
     rows = db.query(EventProject).filter(EventProject.company_slug == _slug()).order_by(EventProject.id.desc()).all()
-    return [_project_view(db, p, full=False) for p in rows]
+    out = []
+    for p in rows:
+        try:
+            out.append(_project_view(db, p, full=False))
+        except Exception:  # noqa: BLE001 — один проект с битыми данными не должен ронять весь список
+            log.exception("event project %s: view failed", p.id)
+            out.append({
+                **_project_dict(p), "has_estimate": False, "has_expenses": False, "issue_counts": {"error": 1, "warning": 0, "info": 0},
+                "summary": None, "created_at": p.created_at.isoformat() if p.created_at else None,
+                "broken": "Проект не удалось посчитать — откройте его или загрузите файл заново.",
+            })
+    return out
 
 
 @router.get("/projects/{project_id}")

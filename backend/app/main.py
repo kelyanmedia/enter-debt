@@ -30,7 +30,7 @@ import app.models.telegram_join  # noqa: F401 — таблица telegram_join_r
 import app.models.feed_notification  # noqa: F401 — лента событий
 import app.models.ceo_metric_override  # noqa: F401 — ручные значения CEO dashboard
 from app.api.routes import auth, users, partners, payments, dashboard, notifications, archive, payment_months, telegram_join, feed_notifications, contract_requests, employee_tasks, employee_payment_records, finance_projects_cost, finance_cash_flow, finance_lending, sales_companies, trash
-from app.api.routes import commissions, subscription_items, access_entries, company_assets, event_assets, event_control, whiteway_sheet, whiteway_year, company_settings, company_ui, pm_commissions
+from app.api.routes import commissions, subscription_items, access_entries, company_assets, event_assets, event_control, contract_intake, whiteway_sheet, whiteway_year, company_settings, company_ui, pm_commissions
 from app.api.routes import sale_pipelines
 from app.api.routes import sales_analytics
 from app.api.routes import sales_calendar
@@ -46,6 +46,7 @@ import app.models.access_entry  # noqa: F401
 import app.models.company_asset  # noqa: F401 — имущество
 import app.models.event_asset  # noqa: F401 — активы мероприятий
 import app.models.whiteway_sheet  # noqa: F401 — лист месяца (режим WhiteWay)
+import app.models.contract_intake  # noqa: F401 — договоры, разобранные ИИ (все компании)
 import app.models.event_control  # noqa: F401 — сметы и расходники (режим Events)
 import app.models.claude_usage  # noqa: F401 — общий журнал запросов к Claude
 import app.models.company_setting  # noqa: F401 — режим компании и Claude API
@@ -255,6 +256,7 @@ app.include_router(access_entries.router)
 app.include_router(company_assets.router)
 app.include_router(event_assets.router)
 app.include_router(event_control.router)
+app.include_router(contract_intake.router)
 app.include_router(whiteway_sheet.router)
 app.include_router(whiteway_year.router)
 app.include_router(company_settings.router)
@@ -289,6 +291,7 @@ def startup():
     _ensure_ceo_dashboard_defaults_all_companies()
     # Фоновые разборы не переживают перезапуск: снимаем зависшие статусы «обрабатывается»
     event_control.recover_interrupted()
+    contract_intake.recover_interrupted()
     whiteway_year.recover_interrupted()
     try:
         _scheduler = BackgroundScheduler(timezone=ZoneInfo("Asia/Tashkent"))
@@ -1128,13 +1131,22 @@ def _migrate():
             log.warning("Migration skipped [%s] (company_settings.claude_key_*): %s", _slug, e)
         try:
             pcols = {c["name"] for c in inspect(eng).get_columns("event_projects")}
-            for _col, _typ in (("ai_review_status", "VARCHAR(16)"), ("ai_review_error", "TEXT")):
+            for _col, _typ in (("ai_review_status", "VARCHAR(16)"), ("ai_review_error", "TEXT"), ("partner_id", "INTEGER"), ("payment_id", "INTEGER")):
                 if _col not in pcols:
                     with eng.connect() as conn:
                         conn.execute(text(f"ALTER TABLE event_projects ADD COLUMN {_col} {_typ}"))
                         conn.commit()
         except Exception as e:
             log.warning("Migration skipped [%s] (event_projects.ai_review_*): %s", _slug, e)
+        try:
+            dcols = {c["name"] for c in inspect(eng).get_columns("event_documents")}
+            for _col in ("proposal_json", "applied_json"):
+                if _col not in dcols:
+                    with eng.connect() as conn:
+                        conn.execute(text(f"ALTER TABLE event_documents ADD COLUMN {_col} TEXT"))
+                        conn.commit()
+        except Exception as e:
+            log.warning("Migration skipped [%s] (event_documents.proposal_json): %s", _slug, e)
 
     for _slug, eng in iter_company_engines():
         try:

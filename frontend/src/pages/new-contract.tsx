@@ -4,6 +4,7 @@ import { useAuth } from '@/context/AuthContext'
 import Layout from '@/components/Layout'
 import { PageHeader, Card, Field, Input, BtnPrimary, BtnOutline } from '@/components/ui'
 import api from '@/lib/api'
+import ContractIntake from '@/components/ContractIntake'
 
 const textAreaStyle: CSSProperties = {
   width: '100%',
@@ -29,6 +30,7 @@ export default function NewContractPage() {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
+  const [tab, setTab] = useState<'ai' | 'request'>('ai')
 
   useEffect(() => {
     if (!loading && user?.role === 'accountant') router.replace('/payments')
@@ -81,9 +83,28 @@ export default function NewContractPage() {
     <Layout>
       <PageHeader
         title="Новый договор"
-        subtitle="Запрос бухгалтерии: описание задачи и ссылка или файл — уйдёт в Telegram"
+        subtitle="Загрузите договор — ИИ прочитает его и предложит партнёра, проект и график оплат. Или отправьте запрос бухгалтерии"
       />
-      <div style={{ padding: '22px 24px', overflowY: 'auto', flex: 1, maxWidth: 640 }}>
+      <div style={{ padding: '22px 24px 28px', overflowY: 'auto', flex: 1 }}>
+        <div style={{ display: 'inline-flex', background: '#f1f3f7', borderRadius: 11, padding: 4, gap: 3, marginBottom: 20 }}>
+          {([['ai', '📄 Загрузить договор'], ['request', '✉️ Запрос бухгалтерии']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              style={{
+                border: 'none', borderRadius: 8, padding: '9px 16px', fontSize: 14, fontFamily: 'inherit', cursor: 'pointer',
+                fontWeight: tab === id ? 700 : 500, background: tab === id ? '#fff' : 'transparent', color: tab === id ? '#1a6b3c' : '#475569',
+                boxShadow: tab === id ? '0 1px 3px rgba(15,23,42,.12)' : 'none',
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {tab === 'ai' && <ContractIntake />}
+        {tab === 'request' && (
+        <div style={{ maxWidth: 640 }}>
         <Card style={{ padding: '22px 24px' }}>
           <form onSubmit={submit}>
             <Field label="Создать контракт — комментарий для бухгалтерии *">
@@ -173,6 +194,8 @@ export default function NewContractPage() {
             </div>
           </form>
         </Card>
+        </div>
+        )}
       </div>
     </Layout>
   )

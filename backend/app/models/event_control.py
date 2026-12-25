@@ -25,6 +25,9 @@ class EventProject(Base):
     ai_review_at = Column(DateTime(timezone=True), nullable=True)
     ai_review_status = Column(String(16), nullable=True)  # running | error | None
     ai_review_error = Column(Text, nullable=True)
+    # Связь с основной системой: партнёр и проект (раздел «Проекты»), созданные или выбранные при подтверждении файла
+    partner_id = Column(Integer, nullable=True)
+    payment_id = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -39,7 +42,9 @@ class EventDocument(Base):
     kind = Column(String(24), nullable=True)  # estimate | expense_sheet | other
     filename = Column(String(400), nullable=False)
     stored_name = Column(String(120), nullable=False)
-    status = Column(String(16), nullable=False, default="processing")  # processing | done | error
+    # processing — разбор; review — ИИ разобрал, ждёт подтверждения (в систему ещё ничего не добавлено);
+    # done — подтверждён и добавлен; rejected — отклонён; error — не разобран
+    status = Column(String(16), nullable=False, default="processing")
     stage = Column(String(40), nullable=True)  # received | reading | ai | checking | saving
     error = Column(Text, nullable=True)
     model = Column(String(64), nullable=True)
@@ -47,6 +52,10 @@ class EventDocument(Base):
     data_json = Column(Text, nullable=True)
     issues_json = Column(Text, nullable=True)
     report_json = Column(Text, nullable=True)
+    # Предложение ИИ «что добавить в систему» (проект, партнёр, проект в системе) с правками пользователя
+    proposal_json = Column(Text, nullable=True)
+    # Что реально создано при подтверждении — чтобы «Отменить добавление» убрало ровно это
+    applied_json = Column(Text, nullable=True)
     tokens_in = Column(Integer, nullable=True)
     tokens_out = Column(Integer, nullable=True)
     created_by = Column(String(200), nullable=True)

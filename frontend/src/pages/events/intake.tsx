@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/router'
 import Layout from '@/components/Layout'
 import { PageHeader, Card, BtnOutline, ConfirmModal, Empty } from '@/components/ui'
 import { useAuth } from '@/context/AuthContext'
 import api from '@/lib/api'
 import { apiError, dateTime, EventDoc, LEVEL_STYLE, money } from '@/lib/eventControl'
+import { DraftReview, SystemLinkBox } from '@/components/EventDraftReview'
 
 const STAGES: { id: string; label: string; hint: string }[] = [
   { id: 'received', label: 'Файл получен', hint: 'Файл сохранён на сервере и поставлен в разбор.' },
   { id: 'reading', label: 'Читаю листы', hint: 'Открываю книгу Excel: листы, строки, формулы и суммы.' },
   { id: 'ai', label: 'ИИ изучает файл', hint: 'Claude определяет, смета это или расходник, и раскладывает строки по структуре. Обычно до минуты, на больших файлах — до трёх.' },
   { id: 'checking', label: 'Проверяю арифметику', hint: 'Пересчитываю итоги программой и ищу расхождения с тем, что написано в файле.' },
-  { id: 'saving', label: 'Раскладываю по проекту', hint: 'Привязываю файл к проекту и сохраняю строки.' },
+  { id: 'saving', label: 'Готовлю предложение', hint: 'Ищу подходящий проект и партнёра в системе и собираю, что предлагаю добавить.' },
 ]
 const stageIndex = (stage: string | null) => Math.max(0, STAGES.findIndex((s) => s.id === stage))
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
@@ -122,6 +124,12 @@ function RowStatus({ doc }: { doc: EventDoc }) {
   }
   if (doc.status === 'error') {
     return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: '#b91c1c', background: '#fef0f0', borderRadius: 20, padding: '4px 10px' }}>✕ не разобран</span>
+  }
+  if (doc.status === 'review') {
+    return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, color: '#92400e', background: '#fff1d6', borderRadius: 20, padding: '4px 10px' }}>● ждёт подтверждения</span>
+  }
+  if (doc.status === 'rejected') {
+    return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: '#475569', background: '#f1f5f9', borderRadius: 20, padding: '4px 10px' }}>отклонён</span>
   }
   const idx = stageIndex(doc.stage)
   return (
@@ -238,6 +246,7 @@ function Report({ doc }: { doc: EventDoc }) {
 
 export default function EventIntakePage() {
   const { user } = useAuth()
+  const router = useRouter()
   const [status, setStatus] = useState<{ enabled: boolean; claude_ready: boolean; model: string | null; key_status?: string | null; key_error?: string | null } | null>(null)
   const [docs, setDocs] = useState<EventDoc[]>([])
   const [active, setActive] = useState<EventDoc | null>(null)
@@ -283,6 +292,25 @@ export default function EventIntakePage() {
     if (p) { autoOpened.current = true; void open(p.id) }
   }, [docs, active, open])
 
+  const [undoId, setUndoId] = useState<number | null>(null)
+  const [notice, setNotice] = useState('')
+  const act = async (id: number, what: 'reopen' | 'undo') => {
+    setError('')
+    setNotice('')
+    try {
+      const r = (await api.post<EventDoc & { kept?: string[] }>(`event-control/documents/${id}/${what}`)).data
+      setActive(r)
+      if (what === 'undo') {
+        setNotice(r.kept?.length
+          ? `Добавление отменено. Не тронуто: ${r.kept.join('; ')}.`
+          : 'Добавление отменено: всё, что создал этот файл, убрано. Файл снова ждёт подтверждения.')
+      }
+      void loadDocs()
+    } catch (e) {
+      setError(apiError(e, what === 'undo' ? 'Не удалось отменить добавление' : 'Не удалось вернуть на проверку'))
+    }
+  }
+
   const [retrying, setRetrying] = useState(false)
   const retry = async (id: number) => {
     setRetrying(true)
@@ -325,7 +353,19 @@ export default function EventIntakePage() {
 
   const addFiles = (list: FileList | null) => {
     if (!list || list.length === 0) return
-    setQueue((q) => [...q, ...Array.from(list)])
+    const files = Array.from(list)
+    // Договор (PDF, Word, скан) разбирается в «Новом договоре»: там партнёр, проект и график оплат
+    const contract = files.find((f) => /\.(pdf|docx|jpe?g|png)$/i.test(f.name))
+    if (contract) {
+      const fd = new FormData()
+      fd.append('file', contract)
+      setError('')
+      api.post<{ id: number }>('contract-intake/upload', fd)
+        .then((r) => void router.push(`/new-contract?doc=${r.data.id}`))
+        .catch((e) => setError(apiError(e, `Не удалось загрузить договор «${contract.name}»`)))
+    }
+    const sheets = files.filter((f) => f !== contract)
+    if (sheets.length) setQueue((q) => [...q, ...sheets])
   }
 
   if (status && !status.enabled) {
@@ -335,7 +375,7 @@ export default function EventIntakePage() {
   return (
     <Layout>
       <style>{'@keyframes ecPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(26,107,60,.35) } 50% { box-shadow: 0 0 0 6px rgba(26,107,60,0) } } @keyframes ecSpin { to { transform: rotate(360deg) } } @keyframes ecFlow { to { background-position: -200% 0 } } @keyframes ecIn { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }'}</style>
-      <PageHeader title="Введение" subtitle="Загрузите смету или расходник — ИИ изучит файл, разложит его по проекту и покажет, что куда попало" />
+      <PageHeader title="Введение" subtitle="Загрузите смету или расходник — ИИ изучит файл и предложит, что добавить. В систему попадает только то, что вы подтвердили" />
       <div style={{ padding: '22px 24px 28px', overflowY: 'auto', flex: 1 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           {status?.claude_ready && (status.key_status === 'invalid' || status.key_status === 'network' || status.key_status === 'no_model') && (
@@ -369,16 +409,17 @@ export default function EventIntakePage() {
               padding: '38px 24px', textAlign: 'center', cursor: 'pointer', transition: 'background .15s, border-color .15s',
             }}
           >
-            <input ref={fileInput} type="file" accept=".xlsx,.xlsm" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+            <input ref={fileInput} type="file" accept=".xlsx,.xlsm,.pdf,.docx,.jpg,.jpeg,.png" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
             <div style={{ fontSize: 38, lineHeight: 1, marginBottom: 12 }} aria-hidden>📥</div>
             <div style={{ fontSize: 19, fontWeight: 700, color: '#1a1d23' }}>Перетащите файлы сюда или нажмите, чтобы выбрать</div>
             <div style={{ fontSize: 14, color: '#64748b', marginTop: 8 }}>
-              Excel (.xlsx): смета для клиента или учётный лист расходов. Можно несколько файлов сразу — разберу по очереди.
+              Excel (.xlsx): смета для клиента или учётный лист расходов — можно несколько сразу. Договор (PDF, Word, скан) тоже можно: открою его в «Новом договоре» с партнёром, проектом и графиком оплат.
             </div>
             {queue.length > 0 && <div style={{ fontSize: 13, color: '#1a6b3c', fontWeight: 600, marginTop: 12 }}>В очереди ещё файлов: {queue.length} — пойдут в разбор по одному</div>}
           </div>
 
-          {error && <div style={{ background: '#fef0f0', color: '#b91c1c', borderRadius: 10, padding: '10px 14px', fontSize: 13 }}>{error}</div>}
+          {error && <div style={{ background: '#fef0f0', color: '#b91c1c', borderRadius: 10, padding: '12px 16px', fontSize: 14 }}>{error}</div>}
+          {notice && <div style={{ background: '#e8f5ee', color: '#1a6b3c', borderRadius: 10, padding: '12px 16px', fontSize: 14 }}>{notice}</div>}
 
           {active && (
             <Card style={{ padding: '24px 26px', animation: 'ecIn .25s ease', border: active.status === 'processing' ? '1px solid #cfe5d8' : undefined }}>
@@ -387,9 +428,10 @@ export default function EventIntakePage() {
                 <div style={{ flex: 1, minWidth: 220 }}>
                   <div style={{ fontSize: 17, fontWeight: 700, wordBreak: 'break-word' }}>{active.filename}</div>
                   <div style={{ fontSize: 13, color: '#8a8fa8', marginTop: 2 }}>
-                    {active.status === 'processing' ? 'Идёт разбор — страницу можно не закрывать, статус обновляется сам' : `${dateTime(active.created_at)}${active.model ? ` · ${active.model}` : ''}`}
+                    {active.status === 'processing' ? 'Идёт разбор — страницу можно не закрывать, статус обновляется сам' : `${dateTime(active.created_at)}${active.model ? ` · ${active.model}` : ''}${active.status === 'done' && active.applied?.by ? ` · подтвердил(а) ${active.applied.by}` : ''}`}
                   </div>
                 </div>
+                {active.status === 'done' && <BtnOutline onClick={() => setUndoId(active.id)} style={{ padding: '6px 12px', fontSize: 13 }}>Отменить добавление</BtnOutline>}
                 {active.status !== 'processing' && <BtnOutline onClick={() => setActive(null)} style={{ padding: '6px 12px', fontSize: 13 }}>Свернуть</BtnOutline>}
               </div>
               {active.status === 'processing' && <Progress doc={active} />}
@@ -401,7 +443,22 @@ export default function EventIntakePage() {
                   </BtnOutline>
                 </div>
               )}
-              {active.status === 'done' && <Report doc={active} />}
+              {active.status === 'review' && active.proposal && (
+                <DraftReview doc={active} onDoc={(d) => { setActive(d); void loadDocs() }} onError={setError} />
+              )}
+              {active.status === 'rejected' && (
+                <div style={{ background: '#f1f5f9', borderRadius: 10, padding: '14px 16px', fontSize: 14, lineHeight: 1.5, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <div style={{ flex: 1, minWidth: 240, color: '#475569' }}><b>Файл отклонён.</b> В систему из него ничего не добавлено.</div>
+                  <BtnOutline onClick={() => void act(active.id, 'reopen')} style={{ background: '#fff' }}>Вернуть на проверку</BtnOutline>
+                  <BtnOutline onClick={() => setDeleteId(active.id)} style={{ background: '#fff', color: '#b91c1c' }}>Удалить</BtnOutline>
+                </div>
+              )}
+              {active.status === 'done' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <SystemLinkBox key={active.id} doc={active} onDoc={setActive} onError={setError} />
+                  <Report doc={active} />
+                </div>
+              )}
             </Card>
           )}
 
@@ -447,10 +504,20 @@ export default function EventIntakePage() {
       </div>
 
       <ConfirmModal
+        open={undoId !== null}
+        onClose={() => setUndoId(null)}
+        title="Отменить добавление?"
+        message="Файл вернётся в состояние «ждёт подтверждения». Будет убрано то, что создал именно он: проект мероприятия (если в нём нет других файлов), партнёр и проект в системе (если по ним ещё нет оплат). Отметки оплат по строкам этого файла тоже удалятся."
+        confirmLabel="Отменить добавление"
+        danger
+        onConfirm={async () => { const id = undoId; setUndoId(null); if (id !== null) await act(id, 'undo') }}
+      />
+
+      <ConfirmModal
         open={deleteId !== null}
         onClose={() => setDeleteId(null)}
         title="Удалить файл?"
-        message="Файл и всё, что из него разобрано, исчезнет из проекта. Сам проект останется."
+        message="Файл и всё, что из него разобрано, исчезнет из проекта. Сам проект мероприятия, партнёр и проект в системе останутся — чтобы убрать и их, сначала нажмите «Отменить добавление»."
         confirmLabel="Удалить"
         danger
         onConfirm={async () => {

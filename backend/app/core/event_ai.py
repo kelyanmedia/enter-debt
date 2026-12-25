@@ -217,7 +217,8 @@ def _friendly(e: Exception, model: str) -> EventAIError:
     return EventAIError(f"Ошибка Claude API: {e}")
 
 
-def _call_once(client: "anthropic.Anthropic", model: str, system: str, user_text: str, schema: Dict[str, Any], effort: str):
+def _call_once(client: "anthropic.Anthropic", model: str, system: str, user_text: Any, schema: Dict[str, Any], effort: str):
+    """user_text — строка или список блоков (текст + PDF/картинка договора)."""
     kwargs: Dict[str, Any] = dict(
         model=model,
         max_tokens=64000,
@@ -236,7 +237,7 @@ def _call_once(client: "anthropic.Anthropic", model: str, system: str, user_text
 
 
 def _call(
-    api_key: str, model: str, system: str, user_text: str, schema: Dict[str, Any], effort: str, feature: str = "other",
+    api_key: str, model: str, system: str, user_text: Any, schema: Dict[str, Any], effort: str, feature: str = "other",
 ) -> Tuple[Dict[str, Any], int, int, str]:
     """Запрос к Claude + запись в общий журнал запросов (Настройки → Claude API)."""
     import time
@@ -253,7 +254,7 @@ def _call(
     return data, t_in, t_out, served
 
 
-def _call_raw(api_key: str, model: str, system: str, user_text: str, schema: Dict[str, Any], effort: str) -> Tuple[Dict[str, Any], int, int, str]:
+def _call_raw(api_key: str, model: str, system: str, user_text: Any, schema: Dict[str, Any], effort: str) -> Tuple[Dict[str, Any], int, int, str]:
     """Запрос с запасными моделями. Возвращает (данные, токены вход, токены выход, модель, которая ответила)."""
     client = anthropic.Anthropic(api_key=api_key, max_retries=3, timeout=600)
     chain = [model] + [m for m in FALLBACK_ORDER if m != model]

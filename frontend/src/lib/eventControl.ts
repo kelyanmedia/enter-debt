@@ -71,7 +71,8 @@ export interface EventDoc {
   kind: 'estimate' | 'expense_sheet' | 'other' | null
   kind_label: string
   filename: string
-  status: 'processing' | 'done' | 'error'
+  /** review — ИИ разобрал, ждёт подтверждения (в систему ничего не добавлено); rejected — отклонён */
+  status: 'processing' | 'review' | 'done' | 'rejected' | 'error'
   stage: string | null
   error: string | null
   model: string | null
@@ -84,6 +85,10 @@ export interface EventDoc {
   is_current?: boolean
   marked?: number
   report?: ReportStep[]
+  proposal?: DraftProposal | null
+  options?: DraftOptions
+  system?: SystemLinks | null
+  applied?: { partner_created?: number | null; payment_created?: number | null; project_created?: boolean; by?: string; at?: string } | null
   issues?: EventIssue[]
   data?: {
     variants: { name: string; lines: EstimateLine[] }[]
@@ -115,4 +120,29 @@ export function dateTime(iso?: string | null): string {
 export function apiError(e: unknown, fallback: string): string {
   const d = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
   return typeof d === 'string' ? d : fallback
+}
+
+/** Предложение ИИ «что добавить в систему» — пользователь правит и подтверждает. */
+export interface DraftProposal {
+  project: {
+    mode: 'new' | 'existing'; id: number | null; name: string; client: string; brand: string; event_date: string
+    manager: string; contract_no: string; contract_sum_vat: number | null; contract_sum_no_vat: number | null; main_variant: string | null
+  }
+  partner: { mode: 'new' | 'existing' | 'skip'; id: number | null; name: string }
+  system: { mode: 'new' | 'skip' | 'linked'; payment_id: number | null; description: string; amount: number; vat: boolean }
+  edited?: boolean
+}
+
+export interface DraftOptions {
+  projects?: { id: number; name: string; client: string | null; event_date: string | null; partner_id: number | null; linked: boolean }[]
+  partners: { id: number; name: string }[]
+  variants?: { name: string; lines_subtotal: number; grand_total: number; vat: number; amount: number }[]
+  suggest?: { amount: number; vat: boolean; variant: string | null }
+}
+
+export interface SystemLinks {
+  project_id: number; project_name: string; client: string
+  partner: { id: number; name: string } | null
+  payment: { id: number; description: string; amount: number | null } | null
+  suggest_partner: { id: number; name: string } | null
 }

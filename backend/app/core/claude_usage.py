@@ -21,6 +21,7 @@ FEATURE_LABELS: Dict[str, str] = {
     "events_extract": "Events: разбор файла",
     "events_review": "Events: сверка проекта",
     "whiteway_import": "WhiteWay: импорт P&L",
+    "contract_extract": "Разбор договора",
     "other": "Другое",
 }
 
