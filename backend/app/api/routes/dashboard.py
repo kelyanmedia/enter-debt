@@ -63,6 +63,10 @@ _CEO_CORE_PROJECT_CATEGORIES = (
     "ppc",
     "mobile_app",
     "events",
+    "influence",
+    "ugc",
+    "media_pr",
+    "outdoor",
 )
 
 _LTV_BUCKET_SPEC = (

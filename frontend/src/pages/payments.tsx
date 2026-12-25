@@ -207,6 +207,10 @@ const PAYMENTS_CATEGORY_QUERY_VALUES = new Set([
   'tech_support',
   'events',
   'hosting_domain',
+  'influence',
+  'ugc',
+  'media_pr',
+  'outdoor',
 ])
 
 function parseCategoryQuery(raw: string | string[] | undefined): string[] {

@@ -176,6 +176,10 @@ const CAT_BG: Record<string, string> = {
   tech_support: '#f1f5f9',
   events: '#fce7f3',
   hosting_domain: '#fef3c7',
+  influence: '#fce7f3',
+  ugc: '#f3e8ff',
+  media_pr: '#eff4ff',
+  outdoor: '#fff8ee',
 }
 
 function categoryLabel(cat?: string | null) {
@@ -192,6 +196,10 @@ function categoryLabel(cat?: string | null) {
     tech_support: 'Поддержка',
     events: 'Ивенты',
     hosting_domain: 'Хостинг / домен',
+    influence: 'Influence',
+    ugc: 'UGC',
+    media_pr: 'СМИ',
+    outdoor: 'Наружная реклама',
   }
   return m[cat] || cat.toUpperCase()
 }

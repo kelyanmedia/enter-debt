@@ -56,7 +56,9 @@ export function migrateLegacyToken() {
 export const COMPANY_LABELS: Record<string, string> = {
   kelyanmedia: 'KelyanMedia',
   whiteway: 'WhiteWay',
-  enter_group_media: 'Enter Group Media',
+  // slug enter_group_media исторический — это компания «Enter Group Events»
+  enter_group_media: 'Enter Group Events',
+  enter_media: 'Enter Group Media',
 }
 
 export function companyDisplayName(slug: string) {

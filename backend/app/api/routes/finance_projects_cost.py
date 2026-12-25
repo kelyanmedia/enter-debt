@@ -55,6 +55,10 @@ require_projects_cost_access = require_finance_section("projects_cost")
 require_pl_access = require_finance_section("pl")
 
 _CATEGORY_SORT = {
+    "influence": 4,
+    "ugc": 5,
+    "media_pr": 6,
+    "outdoor": 7,
     "smm": 0,
     "target": 1,
     "personal_brand": 2,
@@ -891,6 +895,10 @@ _REV_CATEGORY_LABELS: Dict[str, str] = {
     "mobile_app": "Моб. приложения",
     "tech_support": "Поддержка",
     "events": "Ивенты",
+    "influence": "Influence",
+    "ugc": "UGC",
+    "media_pr": "СМИ",
+    "outdoor": "Наружная реклама",
     "hosting_domain": "Хостинг / домен",
     "uncategorized": "Без категории",
 }
@@ -906,6 +914,10 @@ _REV_CATEGORY_ORDER = [
     "mobile_app",
     "tech_support",
     "events",
+    "influence",
+    "ugc",
+    "media_pr",
+    "outdoor",
     "hosting_domain",
     "uncategorized",
 ]

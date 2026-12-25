@@ -37,7 +37,8 @@ BOT_COMPANY_SLUG = (os.environ.get("BOT_COMPANY_SLUG") or "kelyanmedia").strip()
 COMPANY_OPTIONS = [
     ("kelyanmedia", "Kelyanmedia"),
     ("whiteway", "WhiteWay"),
-    ("enter_group_media", "Enter Group Media"),
+    ("enter_group_media", "Enter Group Events"),
+    ("enter_media", "Enter Group Media"),
 ]
 
 TASK_REMINDER_TZ = ZoneInfo("Asia/Tashkent")

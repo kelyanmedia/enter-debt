@@ -158,7 +158,8 @@ def switch_company(body: SwitchCompanyRequest, current_user: User = Depends(get_
     if current_user.role == "admin":
         raw = current_user.admin_accessible_company_slugs
         allowed = ca.parse_slugs(raw) if raw else None
-        if allowed and slug not in allowed:
+        # Главный админ ходит во все компании, в том числе добавленные позже
+        if allowed and slug not in allowed and not current_user.is_main_admin:
             raise HTTPException(status_code=403, detail="Нет доступа к этой организации")
     elif slug not in ca.reachable_slugs(current_user):
         raise HTTPException(status_code=403, detail="Нет доступа к этой организации")

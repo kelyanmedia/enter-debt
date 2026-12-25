@@ -101,8 +101,10 @@ def _slug() -> str:
 
 
 def _flag(db: Session) -> bool:
-    row = db.query(EventAssetSetting).filter(EventAssetSetting.company_slug == _slug()).first()
-    return bool(row and row.enabled)
+    """Раздел «Активы» есть только у компаний в режиме Events (Настройки → Общие)."""
+    from app.api.routes.company_settings import company_has_feature
+
+    return company_has_feature(db, "event_assets")
 
 
 def _has_access(db: Session, user: User) -> bool:
@@ -120,8 +122,6 @@ def _has_access(db: Session, user: User) -> bool:
 
 
 def _ensure_access(db: Session, user: User) -> None:
-    if user.role == "admin":
-        return
     if not _has_access(db, user):
         raise HTTPException(status_code=403, detail="Раздел «Активы» не открыт для вас")
 
@@ -188,18 +188,6 @@ def _get_asset(db: Session, asset_id: int) -> EventAsset:
 @router.get("/section", response_model=SectionState)
 def get_section(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     return SectionState(enabled=_has_access(db, user))
-
-
-@router.put("/section", response_model=SectionState)
-def set_section(body: SectionState, db: Session = Depends(get_db), _: User = Depends(require_admin)):
-    row = db.query(EventAssetSetting).filter(EventAssetSetting.company_slug == _slug()).first()
-    if not row:
-        row = EventAssetSetting(company_slug=_slug(), enabled=body.enabled)
-        db.add(row)
-    else:
-        row.enabled = body.enabled
-    db.commit()
-    return SectionState(enabled=bool(row.enabled))
 
 
 class AccessIn(BaseModel):

@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from starlette.responses import JSONResponse
 
-from app.core.companies import COMPANY_SLUG_ORDER, normalize_company_slug
+from app.core.companies import COMPANY_SLUG_ORDER, SEED_ADMIN_ONLY_SLUGS, normalize_company_slug
 from sqlalchemy import func
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
@@ -30,7 +30,7 @@ import app.models.telegram_join  # noqa: F401 — таблица telegram_join_r
 import app.models.feed_notification  # noqa: F401 — лента событий
 import app.models.ceo_metric_override  # noqa: F401 — ручные значения CEO dashboard
 from app.api.routes import auth, users, partners, payments, dashboard, notifications, archive, payment_months, telegram_join, feed_notifications, contract_requests, employee_tasks, employee_payment_records, finance_projects_cost, finance_cash_flow, finance_lending, sales_companies, trash
-from app.api.routes import commissions, subscription_items, access_entries, company_assets, event_assets, company_ui, pm_commissions
+from app.api.routes import commissions, subscription_items, access_entries, company_assets, event_assets, event_control, whiteway_sheet, whiteway_year, company_settings, company_ui, pm_commissions
 from app.api.routes import sale_pipelines
 from app.api.routes import sales_analytics
 from app.api.routes import sales_calendar
@@ -45,6 +45,9 @@ import app.models.employee_payment_record  # noqa: F401
 import app.models.access_entry  # noqa: F401
 import app.models.company_asset  # noqa: F401 — имущество
 import app.models.event_asset  # noqa: F401 — активы мероприятий
+import app.models.whiteway_sheet  # noqa: F401 — лист месяца (режим WhiteWay)
+import app.models.event_control  # noqa: F401 — сметы и расходники (режим Events)
+import app.models.company_setting  # noqa: F401 — режим компании и Claude API
 import app.models.cash_flow  # noqa: F401 — ДДС
 import app.models.company_ui  # noqa: F401 — подписи разделов/линий по компании
 import app.models.ceo_dashboard_block  # noqa: F401 — блоки CEO Dashboard по компании
@@ -201,7 +204,7 @@ async def company_context_middleware(request: Request, call_next):
             content={
                 "detail": (
                     f"Неизвестная компания. Укажите заголовок X-Company-Slug "
-                    f"(kelyanmedia, whiteway, enter_group_media)."
+                    f"({', '.join(COMPANY_SLUG_ORDER)})."
                 )
             },
         )
@@ -250,6 +253,10 @@ app.include_router(subscription_items.router)
 app.include_router(access_entries.router)
 app.include_router(company_assets.router)
 app.include_router(event_assets.router)
+app.include_router(event_control.router)
+app.include_router(whiteway_sheet.router)
+app.include_router(whiteway_year.router)
+app.include_router(company_settings.router)
 app.include_router(company_ui.router)
 app.include_router(trash.router)
 
@@ -1106,6 +1113,24 @@ def _migrate():
                     conn.commit()
         except Exception as e:
             log.warning("Migration skipped [%s] (event_asset_usages.export_id): %s", _slug, e)
+        try:
+            scols = {c["name"] for c in inspect(eng).get_columns("company_settings")}
+            for _col, _typ in (("claude_key_status", "VARCHAR(16)"), ("claude_key_error", "TEXT"), ("claude_key_checked_at", "TIMESTAMP")):
+                if _col not in scols:
+                    with eng.connect() as conn:
+                        conn.execute(text(f"ALTER TABLE company_settings ADD COLUMN {_col} {_typ}"))
+                        conn.commit()
+        except Exception as e:
+            log.warning("Migration skipped [%s] (company_settings.claude_key_*): %s", _slug, e)
+        try:
+            pcols = {c["name"] for c in inspect(eng).get_columns("event_projects")}
+            for _col, _typ in (("ai_review_status", "VARCHAR(16)"), ("ai_review_error", "TEXT")):
+                if _col not in pcols:
+                    with eng.connect() as conn:
+                        conn.execute(text(f"ALTER TABLE event_projects ADD COLUMN {_col} {_typ}"))
+                        conn.commit()
+        except Exception as e:
+            log.warning("Migration skipped [%s] (event_projects.ai_review_*): %s", _slug, e)
 
     for _slug, eng in iter_company_engines():
         try:
@@ -1389,6 +1414,8 @@ def seed_initial_data():
                     {"name": "Alisher Toshmatov", "email": "alisher@kelyanmedia.uz", "password": "alisher123", "role": "manager"},
                     {"name": "Бухгалтерия", "email": "buh@entergroup.uz", "password": "buh123", "role": "accountant"},
                 ]
+                if slug in SEED_ADMIN_ONLY_SLUGS:
+                    users_data = users_data[:1]
                 for u in users_data:
                     tid = u.get("telegram_chat_id")
                     if tid is not None and slug != primary_slug:

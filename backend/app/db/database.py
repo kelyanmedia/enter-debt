@@ -22,41 +22,67 @@ def _swap_postgres_dbname(url: str, new_db: str) -> str:
     return urlunparse((u.scheme, u.netloc, f"/{new_db}", u.params, u.query, u.fragment))
 
 
+# Компании, чья отдельная БД создаётся автоматически при первом запуске (PostgreSQL, режим раздельных БД).
+_AUTO_CREATE_DB_SLUGS = ("enter_media",)
+
+
+def _ensure_postgres_database(url: str) -> None:
+    """Создаёт пустую БД, если её ещё нет (нужны права CREATEDB у пользователя из DATABASE_URL)."""
+    from sqlalchemy import text
+
+    u = urlparse(url)
+    name = (u.path or "").lstrip("/")
+    if not name:
+        return
+    admin_url = _swap_postgres_dbname(url, "postgres")
+    try:
+        eng = create_engine(admin_url, isolation_level="AUTOCOMMIT", pool_pre_ping=True)
+        with eng.connect() as conn:
+            exists = conn.execute(text("SELECT 1 FROM pg_database WHERE datname = :n"), {"n": name}).first()
+            if not exists:
+                conn.execute(text(f'CREATE DATABASE "{name}"'))
+                log.info("Создана БД %s", name)
+        eng.dispose()
+    except Exception as e:  # нет прав / недоступен сервер — создайте БД вручную (см. docs/SERVER_SPLIT_DATABASES.md)
+        log.warning("Не удалось автоматически создать БД %s: %s", name, e)
+
+
 def _build_company_urls() -> Dict[str, str]:
     base = (settings.DATABASE_URL or "").strip()
     km = (settings.DATABASE_URL_KELYANMEDIA or "").strip() or base
-    ww_opt = (settings.DATABASE_URL_WHITEWAY or "").strip()
-    eg_opt = (settings.DATABASE_URL_ENTER_GROUP_MEDIA or "").strip()
+    explicit = {
+        "whiteway": (settings.DATABASE_URL_WHITEWAY or "").strip(),
+        "enter_group_media": (settings.DATABASE_URL_ENTER_GROUP_MEDIA or "").strip(),
+        "enter_media": (settings.DATABASE_URL_ENTER_MEDIA or "").strip(),
+    }
     lower = base.lower()
     is_pg = "postgresql" in lower or lower.startswith("postgres:")
+    others = [s for s in COMPANY_SLUG_ORDER if s != "kelyanmedia"]
 
     if getattr(settings, "USE_SINGLE_DATABASE_MULTITENANT", True):
-        # Одна строка подключения для всех slug — изоляция по company_slug в таблицах
-        u = km
-        return {"kelyanmedia": u, "whiteway": u, "enter_group_media": u}
+        # Одна строка подключения для всех slug — изоляция по company_slug в таблицах.
+        # Новая компания получает «пустую базу» автоматически: у неё просто нет строк с её company_slug.
+        return {s: km for s in COMPANY_SLUG_ORDER}
 
-    use_derived = settings.DATABASE_SEPARATE_DBS or bool(ww_opt) or bool(eg_opt)
-
-    if is_pg:
-        if use_derived:
-            ww = ww_opt or _swap_postgres_dbname(base, "enterdebt_whiteway")
-            eg = eg_opt or _swap_postgres_dbname(base, "enterdebt_enter_group_media")
+    use_derived = settings.DATABASE_SEPARATE_DBS or any(explicit.values())
+    urls: Dict[str, str] = {"kelyanmedia": km}
+    for slug in others:
+        opt = explicit.get(slug, "")
+        if opt:
+            urls[slug] = opt
+        elif use_derived and is_pg:
+            urls[slug] = _swap_postgres_dbname(base, f"enterdebt_{slug}")
+            if slug in _AUTO_CREATE_DB_SLUGS:
+                _ensure_postgres_database(urls[slug])
+        elif use_derived:
+            urls[slug] = f"sqlite:///./data_{slug}.db"
         else:
-            ww = ww_opt or km
-            eg = eg_opt or km
-    elif use_derived:
-        ww = ww_opt or "sqlite:///./data_whiteway.db"
-        eg = eg_opt or "sqlite:///./data_enter_group_media.db"
-    else:
-        ww = ww_opt or km
-        eg = eg_opt or km
+            urls[slug] = km
 
-    urls = {"kelyanmedia": km, "whiteway": ww, "enter_group_media": eg}
-    if urls["kelyanmedia"] == urls["whiteway"] == urls["enter_group_media"]:
+    if len(set(urls.values())) == 1:
         log.warning(
-            "Все три компании указывают на один и тот же DATABASE_URL — данные не изолированы. "
-            "Для раздельных БД задайте DATABASE_URL_WHITEWAY / DATABASE_URL_ENTER_GROUP_MEDIA "
-            "или DATABASE_SEPARATE_DBS=true и создайте базы enterdebt_whiteway и enterdebt_enter_group_media."
+            "Все компании указывают на один и тот же DATABASE_URL — данные не изолированы. "
+            "Для раздельных БД задайте DATABASE_URL_<КОМПАНИЯ> или DATABASE_SEPARATE_DBS=true."
         )
     return urls
 

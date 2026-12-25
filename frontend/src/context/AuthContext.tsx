@@ -61,6 +61,23 @@ interface User {
   team_expense_visible_user_ids?: number[]
 }
 
+/** Настройки → Общие: режим системы компании и доступные в нём функции */
+export interface CompanySettings {
+  slug: string
+  label: string
+  mode: string
+  features: string[]
+  modes: { id: string; label: string; description: string; features: string[] }[]
+  claude_key_set?: boolean
+  claude_key_hint?: string | null
+  claude_key_shared_from?: string | null
+  claude_model?: string | null
+  claude_models?: { id: string; label: string; hint: string }[]
+  claude_key_status?: 'ok' | 'invalid' | 'no_model' | 'network' | null
+  claude_key_error?: string | null
+  claude_key_checked_at?: string | null
+}
+
 export interface CompanyOption {
   slug: string
   name: string
@@ -78,6 +95,10 @@ interface AuthCtx {
   workspaceCompanies: CompanyOption[]
   /** Можно ли переключать компанию (иначе в боковой панели просто название). */
   canSwitchCompany: boolean
+  companySettings: CompanySettings | null
+  /** Есть ли у текущей компании функция режима (например 'event_assets' в режиме Events) */
+  hasFeature: (feature: string) => boolean
+  reloadCompanySettings: () => Promise<void>
   login: (email: string, password: string, remember: boolean) => Promise<User>
   logout: () => void
   refreshUser: () => Promise<void>
@@ -89,7 +110,8 @@ const Ctx = createContext<AuthCtx>({} as AuthCtx)
 const FALLBACK_COMPANIES: CompanyOption[] = [
   { slug: 'kelyanmedia', name: 'KelyanMedia' },
   { slug: 'whiteway', name: 'WhiteWay' },
-  { slug: 'enter_group_media', name: 'Enter Group Media' },
+  { slug: 'enter_group_media', name: 'Enter Group Events' },
+  { slug: 'enter_media', name: 'Enter Group Media' },
 ]
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -104,7 +126,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!user) return companies
     if (user.role === 'admin') {
       const slugs = user.admin_accessible_company_slugs
-      if (slugs == null || slugs.length === 0) return companies
+      // Главный админ видит все компании, в том числе добавленные позже
+      if (user.is_main_admin || slugs == null || slugs.length === 0) return companies
       return companies.filter((c) => slugs.includes(c.slug))
     }
     if (user.role === 'employee' && user.multi_company_access === true) return companies
@@ -114,6 +137,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [companies, user, companySlug])
 
   const canSwitchCompany = workspaceCompanies.length > 1
+
+  const [companySettings, setCompanySettings] = useState<CompanySettings | null>(null)
+  const reloadCompanySettings = useCallback(async () => {
+    try {
+      const r = await api.get<CompanySettings>('company-settings')
+      setCompanySettings(r.data)
+    } catch {
+      setCompanySettings(null)
+    }
+  }, [])
+  useEffect(() => {
+    if (!user) { setCompanySettings(null); return }
+    void reloadCompanySettings()
+  }, [user?.id, companySlug, reloadCompanySettings])
+  const hasFeature = useCallback(
+    (feature: string) => !!companySettings?.features?.includes(feature),
+    [companySettings]
+  )
 
   const applyMeError = useCallback((err: unknown, slug: string) => {
     if (axios.isAxiosError(err) && err.response?.status === 401) {
@@ -220,6 +261,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       if (
         user?.role === 'admin' &&
+        !user.is_main_admin &&
         user.admin_accessible_company_slugs != null &&
         user.admin_accessible_company_slugs.length > 0 &&
         !user.admin_accessible_company_slugs.includes(slug)
@@ -263,7 +305,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false)
       }
     },
-    [router, user, user?.role, user?.multi_company_access, user?.admin_accessible_company_slugs]
+    [router, user, user?.role, user?.multi_company_access, user?.admin_accessible_company_slugs, user?.is_main_admin]
   )
 
   return (
@@ -277,6 +319,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         companies,
         workspaceCompanies,
         canSwitchCompany,
+        companySettings,
+        hasFeature,
+        reloadCompanySettings,
         login,
         logout,
         refreshUser,

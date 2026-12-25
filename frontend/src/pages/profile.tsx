@@ -225,199 +225,24 @@ export default function ProfilePage() {
                 : 'Логин (email) и пароль для входа в панель'
         }
       />
-      <div style={{ padding: '22px 24px', overflowY: 'auto', flex: 1, maxWidth: 520 }}>
+      <div style={{ padding: '22px 24px 28px', overflowY: 'auto', flex: 1 }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+            gap: 20,
+            alignItems: 'start',
+            maxWidth: 1120,
+          }}
+        >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
         <Card style={{ padding: '22px 24px' }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: '#1a1d23', marginBottom: 4 }}>Учётная запись</div>
           <div style={{ fontSize: 13, color: '#8a8fa8', marginBottom: 16 }}>
             <span style={{ fontWeight: 600, color: '#1a1d23' }}>{user.name}</span>
             {' · '}
             {roleLabel[user.role] ?? user.role}
           </div>
-
-          <div
-            style={{
-              marginBottom: 20,
-              padding: '14px 16px',
-              background: '#f8f9fc',
-              borderRadius: 10,
-              border: '1px solid #eceef2',
-            }}
-          >
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#1a1d23', marginBottom: 8 }}>Telegram</div>
-            <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.55, marginBottom: 12 }}>
-              Пуши об оплатах, актах и отчёты приходят в бот EnterDebt. Привязка — через <b>/start</b> в боте и
-              одобрение заявки администратором в разделе «Пользователи».
-            </div>
-            {user.telegram_chat_id ? (
-              <div style={{ fontSize: 13, color: '#1a1d23', marginBottom: 10 }}>
-                <span style={{ color: '#6b7280' }}>Статус:</span>{' '}
-                <span style={{ fontWeight: 600, color: '#15803d' }}>привязан</span>
-                <div style={{ fontSize: 12, color: '#8a8fa8', marginTop: 6 }}>
-                  Chat ID: <code style={{ fontSize: 12 }}>{user.telegram_chat_id}</code>
-                  {user.telegram_username ? (
-                    <>
-                      {' · '}@{user.telegram_username}
-                    </>
-                  ) : null}
-                </div>
-              </div>
-            ) : (
-              <div style={{ fontSize: 13, marginBottom: 10, color: '#b45309' }}>
-                <b>Не привязан</b> — пуши в Telegram не дойдут, пока не пройдёте регистрацию в боте.
-              </div>
-            )}
-            {tgPingMsg && (
-              <div
-                style={{
-                  marginBottom: 10,
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  fontSize: 12,
-                  background: tgPingMsg.startsWith('Ошибка') ? '#fef0f0' : '#e8f5ee',
-                  color: tgPingMsg.startsWith('Ошибка') ? '#b91c1c' : '#1a6b3c',
-                }}
-              >
-                {tgPingMsg}
-              </div>
-            )}
-            <BtnOutline
-              type="button"
-              disabled={tgPingBusy}
-              onClick={async () => {
-                setTgPingMsg('')
-                setTgPingBusy(true)
-                try {
-                  await api.post('auth/me/telegram-ping')
-                  setTgPingMsg('Тестовое сообщение отправлено — проверьте Telegram.')
-                  await refreshUser()
-                } catch (e: unknown) {
-                  const ax = e as { response?: { data?: { detail?: string } } }
-                  const d = ax.response?.data?.detail
-                  setTgPingMsg(`Ошибка: ${typeof d === 'string' ? d : 'не удалось отправить'}`)
-                } finally {
-                  setTgPingBusy(false)
-                }
-              }}
-            >
-              {tgPingBusy ? 'Отправка…' : 'Отправить тестовое уведомление в Telegram'}
-            </BtnOutline>
-            {(user.role === 'admin' || user.role === 'financier') && (
-              <div style={{ fontSize: 12, color: '#8a8fa8', marginTop: 10, lineHeight: 1.45 }}>
-                {user.role === 'admin'
-                  ? 'Как администратору: так вы проверяете, что до вашего чата доходят сервисные сообщения и отчёты.'
-                  : 'Проверка доставки сообщений бота в ваш Telegram.'}
-                {user.role === 'admin' && (
-                  <div style={{ marginTop: 8 }}>
-                    Горячие команды бота: <code>/pay текст</code> — заявка администрации,{' '}
-                    <code>/d сумма [комментарий]</code> — только для администратора: фиксирует изъятие в ДДС (категорию
-                    P&amp;L выбираете кнопками после ввода суммы; настройки — ниже в блоке отчёта).
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {user.role === 'admin' && (
-            <div
-              style={{
-                marginBottom: 20,
-                padding: '14px 16px',
-                background: '#f8f9fc',
-                borderRadius: 10,
-                border: '1px solid #eceef2',
-              }}
-            >
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#1a1d23', marginBottom: 8 }}>
-                Telegram: чьи пуши и активность видеть
-              </div>
-              <div style={{ fontSize: 12, color: '#6b7280', lineHeight: 1.5, marginBottom: 12 }}>
-                Эти настройки влияют на копии переписки менеджер ↔ бухгалтерия и файлы из бота.
-              </div>
-              {ccMsg && (
-                <div
-                  style={{
-                    marginBottom: 10,
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    fontSize: 12,
-                    background: ccMsg.startsWith('Ошибка') ? '#fef0f0' : '#e8f5ee',
-                    color: ccMsg.startsWith('Ошибка') ? '#b91c1c' : '#1a6b3c',
-                  }}
-                >
-                  {ccMsg}
-                </div>
-              )}
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, fontSize: 13, color: '#1a1d23' }}>
-                <input
-                  type="checkbox"
-                  checked={ccNotifyAll}
-                  onChange={e => setCcNotifyAll(e.target.checked)}
-                  disabled={ccBusy || ccSaving}
-                />
-                Видеть активность всех менеджеров
-              </label>
-              {!ccNotifyAll && (
-                <div
-                  style={{
-                    border: '1px solid #e5e7eb',
-                    borderRadius: 8,
-                    padding: '8px 10px',
-                    maxHeight: 180,
-                    overflowY: 'auto',
-                    marginBottom: 10,
-                    background: '#fff',
-                  }}
-                >
-                  {ccManagers.length === 0 && (
-                    <div style={{ fontSize: 12, color: '#8a8fa8' }}>Нет активных менеджеров в этой компании.</div>
-                  )}
-                  {ccManagers.map(m => (
-                    <label
-                      key={m.id}
-                      style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, fontSize: 13, color: '#1a1d23' }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={ccManagerIds.includes(m.id)}
-                        disabled={ccBusy || ccSaving}
-                        onChange={e => {
-                          setCcManagerIds(prev =>
-                            e.target.checked ? [...prev, m.id] : prev.filter(x => x !== m.id),
-                          )
-                        }}
-                      />
-                      {m.name}
-                    </label>
-                  ))}
-                </div>
-              )}
-              <BtnOutline
-                type="button"
-                disabled={ccBusy || ccSaving}
-                onClick={async () => {
-                  setCcMsg('')
-                  setCcSaving(true)
-                  try {
-                    const payload = {
-                      notify_all: ccNotifyAll,
-                      manager_ids: ccNotifyAll ? [] : ccManagerIds,
-                    }
-                    const { data } = await api.put<TelegramCcSettings>('auth/me/telegram-cc-settings', payload)
-                    setCcNotifyAll(Boolean(data.notify_all))
-                    setCcManagerIds(Array.isArray(data.manager_ids) ? data.manager_ids : [])
-                    setCcManagers(Array.isArray(data.managers) ? data.managers : [])
-                    setCcMsg('Сохранено.')
-                  } catch (e: unknown) {
-                    const ax = e as { response?: { data?: { detail?: string } } }
-                    setCcMsg(`Ошибка: ${ax.response?.data?.detail || 'не удалось сохранить'}`)
-                  } finally {
-                    setCcSaving(false)
-                  }
-                }}
-              >
-                {ccSaving ? 'Сохранение…' : 'Сохранить настройки Telegram-активности'}
-              </BtnOutline>
-            </div>
-          )}
 
           <form onSubmit={submit}>
             <Field label="Email (логин)">
@@ -537,70 +362,9 @@ export default function ProfilePage() {
           </form>
         </Card>
 
-        {(user.role === 'admin' || user.role === 'financier') && (
-          <Card style={{ padding: '22px 24px', marginTop: 20 }}>
-            <div style={{ fontSize: 15, fontWeight: 700, color: '#1a1d23', marginBottom: 8 }}>
-              Отчёт о поступлениях в Telegram
-            </div>
-            <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.55, marginBottom: 16 }}>
-              Каждую пятницу в <b>18:00</b> по Ташкенту в Telegram уходит текстовый отчёт: общая сумма поступлений за
-              текущую неделю (с понедельника 00:00 до пятницы 18:00 или до момента отправки) и разбивка по каждому
-              проекту — те же данные, что в разделе «Оплаты» по дате зачисления (<code style={{ fontSize: 12 }}>paid_at</code>
-              ). Получатель — привязанный Telegram; у нескольких администраторов с chat id — всем админам.
-            </div>
-            {reportMsg && (
-              <div
-                style={{
-                  marginBottom: 12,
-                  padding: '10px 12px',
-                  borderRadius: 9,
-                  fontSize: 13,
-                  background: reportMsg.startsWith('Ошибка') ? '#fef0f0' : '#e8f5ee',
-                  color: reportMsg.startsWith('Ошибка') ? '#b91c1c' : '#1a6b3c',
-                }}
-              >
-                {reportMsg}
-              </div>
-            )}
-            <BtnOutline
-              type="button"
-              disabled={reportBusy}
-              onClick={async () => {
-                setReportMsg('')
-                setReportBusy(true)
-                try {
-                  const r = await api.post<{
-                    ok: boolean
-                    detail?: string
-                    period_start?: string
-                    period_end?: string
-                    total?: string
-                    row_count?: number
-                  }>('dashboard/weekly-cash-report/send')
-                  const d = r.data
-                  if (d.ok) {
-                    const from = d.period_start ? new Date(d.period_start).toLocaleString('ru-RU') : ''
-                    const to = d.period_end ? new Date(d.period_end).toLocaleString('ru-RU') : ''
-                    setReportMsg(
-                      `Отправлено. Период: ${from} — ${to}. Строк: ${d.row_count ?? 0}. Сумма: ${d.total ?? '—'}`,
-                    )
-                  } else {
-                    setReportMsg(`Ошибка: ${d.detail || 'не удалось отправить'}`)
-                  }
-                } catch (e: unknown) {
-                  const ax = e as { response?: { data?: { detail?: string } } }
-                  setReportMsg(`Ошибка: ${ax.response?.data?.detail || 'сеть или сервер'}`)
-                } finally {
-                  setReportBusy(false)
-                }
-              }}
-            >
-              {reportBusy ? 'Отправка…' : 'Отправить отчёт сейчас'}
-            </BtnOutline>
-
             {user.role === 'admin' && (
-            <div style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid #e5e7eb' }}>
-              <div style={{ fontSize: 14, fontWeight: 700, color: '#1a1d23', marginBottom: 8 }}>
+            <Card style={{ padding: '22px 24px' }}>
+              <div style={{ fontSize: 15, fontWeight: 700, color: '#1a1d23', marginBottom: 8 }}>
                 Команда <code style={{ fontSize: 12 }}>/d</code> в Telegram
               </div>
               <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.55, marginBottom: 12 }}>
@@ -630,7 +394,7 @@ export default function ProfilePage() {
                     <div style={{ fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 8 }}>
                       Категории, которые бот показывает после <code>/d</code>
                     </div>
-                    <div style={{ display: 'grid', gap: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '8px 16px' }}>
                       {dividendCategories.map((row) => {
                         const checked = dividendAllowed.includes(row.slug)
                         return (
@@ -724,12 +488,263 @@ export default function ProfilePage() {
                   </BtnPrimary>
                 </>
               )}
-            </div>
+            </Card>
             )}
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
+        <Card style={{ padding: '22px 24px' }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: '#1a1d23', marginBottom: 16 }}>Telegram</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div
+            style={{
+              padding: '14px 16px',
+              background: '#f8f9fc',
+              borderRadius: 10,
+              border: '1px solid #eceef2',
+            }}
+          >
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#1a1d23', marginBottom: 8 }}>Привязка бота</div>
+            <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.55, marginBottom: 12 }}>
+              Пуши об оплатах, актах и отчёты приходят в бот EnterDebt. Привязка — через <b>/start</b> в боте и
+              одобрение заявки администратором в разделе «Пользователи».
+            </div>
+            {user.telegram_chat_id ? (
+              <div style={{ fontSize: 13, color: '#1a1d23', marginBottom: 10 }}>
+                <span style={{ color: '#6b7280' }}>Статус:</span>{' '}
+                <span style={{ fontWeight: 600, color: '#15803d' }}>привязан</span>
+                <div style={{ fontSize: 12, color: '#8a8fa8', marginTop: 6 }}>
+                  Chat ID: <code style={{ fontSize: 12 }}>{user.telegram_chat_id}</code>
+                  {user.telegram_username ? (
+                    <>
+                      {' · '}@{user.telegram_username}
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <div style={{ fontSize: 13, marginBottom: 10, color: '#b45309' }}>
+                <b>Не привязан</b> — пуши в Telegram не дойдут, пока не пройдёте регистрацию в боте.
+              </div>
+            )}
+            {tgPingMsg && (
+              <div
+                style={{
+                  marginBottom: 10,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  fontSize: 12,
+                  background: tgPingMsg.startsWith('Ошибка') ? '#fef0f0' : '#e8f5ee',
+                  color: tgPingMsg.startsWith('Ошибка') ? '#b91c1c' : '#1a6b3c',
+                }}
+              >
+                {tgPingMsg}
+              </div>
+            )}
+            <BtnOutline
+              type="button"
+              disabled={tgPingBusy}
+              onClick={async () => {
+                setTgPingMsg('')
+                setTgPingBusy(true)
+                try {
+                  await api.post('auth/me/telegram-ping')
+                  setTgPingMsg('Тестовое сообщение отправлено — проверьте Telegram.')
+                  await refreshUser()
+                } catch (e: unknown) {
+                  const ax = e as { response?: { data?: { detail?: string } } }
+                  const d = ax.response?.data?.detail
+                  setTgPingMsg(`Ошибка: ${typeof d === 'string' ? d : 'не удалось отправить'}`)
+                } finally {
+                  setTgPingBusy(false)
+                }
+              }}
+            >
+              {tgPingBusy ? 'Отправка…' : 'Отправить тестовое уведомление в Telegram'}
+            </BtnOutline>
+            {(user.role === 'admin' || user.role === 'financier') && (
+              <div style={{ fontSize: 12, color: '#8a8fa8', marginTop: 10, lineHeight: 1.45 }}>
+                {user.role === 'admin'
+                  ? 'Как администратору: так вы проверяете, что до вашего чата доходят сервисные сообщения и отчёты.'
+                  : 'Проверка доставки сообщений бота в ваш Telegram.'}
+                {user.role === 'admin' && (
+                  <div style={{ marginTop: 8 }}>
+                    Горячие команды бота: <code>/pay текст</code> — заявка администрации,{' '}
+                    <code>/d сумма [комментарий]</code> — только для администратора: фиксирует изъятие в ДДС (категорию
+                    P&amp;L выбираете кнопками после ввода суммы; настройки — ниже в блоке отчёта).
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {user.role === 'admin' && (
+            <div
+              style={{
+                padding: '14px 16px',
+                background: '#f8f9fc',
+                borderRadius: 10,
+                border: '1px solid #eceef2',
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#1a1d23', marginBottom: 8 }}>
+                Telegram: чьи пуши и активность видеть
+              </div>
+              <div style={{ fontSize: 12, color: '#6b7280', lineHeight: 1.5, marginBottom: 12 }}>
+                Эти настройки влияют на копии переписки менеджер ↔ бухгалтерия и файлы из бота.
+              </div>
+              {ccMsg && (
+                <div
+                  style={{
+                    marginBottom: 10,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    fontSize: 12,
+                    background: ccMsg.startsWith('Ошибка') ? '#fef0f0' : '#e8f5ee',
+                    color: ccMsg.startsWith('Ошибка') ? '#b91c1c' : '#1a6b3c',
+                  }}
+                >
+                  {ccMsg}
+                </div>
+              )}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, fontSize: 13, color: '#1a1d23' }}>
+                <input
+                  type="checkbox"
+                  checked={ccNotifyAll}
+                  onChange={e => setCcNotifyAll(e.target.checked)}
+                  disabled={ccBusy || ccSaving}
+                />
+                Видеть активность всех менеджеров
+              </label>
+              {!ccNotifyAll && (
+                <div
+                  style={{
+                    border: '1px solid #e5e7eb',
+                    borderRadius: 8,
+                    padding: '8px 10px',
+                    maxHeight: 180,
+                    overflowY: 'auto',
+                    marginBottom: 10,
+                    background: '#fff',
+                  }}
+                >
+                  {ccManagers.length === 0 && (
+                    <div style={{ fontSize: 12, color: '#8a8fa8' }}>Нет активных менеджеров в этой компании.</div>
+                  )}
+                  {ccManagers.map(m => (
+                    <label
+                      key={m.id}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, fontSize: 13, color: '#1a1d23' }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={ccManagerIds.includes(m.id)}
+                        disabled={ccBusy || ccSaving}
+                        onChange={e => {
+                          setCcManagerIds(prev =>
+                            e.target.checked ? [...prev, m.id] : prev.filter(x => x !== m.id),
+                          )
+                        }}
+                      />
+                      {m.name}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <BtnOutline
+                type="button"
+                disabled={ccBusy || ccSaving}
+                onClick={async () => {
+                  setCcMsg('')
+                  setCcSaving(true)
+                  try {
+                    const payload = {
+                      notify_all: ccNotifyAll,
+                      manager_ids: ccNotifyAll ? [] : ccManagerIds,
+                    }
+                    const { data } = await api.put<TelegramCcSettings>('auth/me/telegram-cc-settings', payload)
+                    setCcNotifyAll(Boolean(data.notify_all))
+                    setCcManagerIds(Array.isArray(data.manager_ids) ? data.manager_ids : [])
+                    setCcManagers(Array.isArray(data.managers) ? data.managers : [])
+                    setCcMsg('Сохранено.')
+                  } catch (e: unknown) {
+                    const ax = e as { response?: { data?: { detail?: string } } }
+                    setCcMsg(`Ошибка: ${ax.response?.data?.detail || 'не удалось сохранить'}`)
+                  } finally {
+                    setCcSaving(false)
+                  }
+                }}
+              >
+                {ccSaving ? 'Сохранение…' : 'Сохранить настройки Telegram-активности'}
+              </BtnOutline>
+            </div>
+          )}
+          </div>
+        </Card>
+        {(user.role === 'admin' || user.role === 'financier') && (
+          <Card style={{ padding: '22px 24px' }}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: '#1a1d23', marginBottom: 8 }}>
+              Отчёт о поступлениях в Telegram
+            </div>
+            <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.55, marginBottom: 16 }}>
+              Каждую пятницу в <b>18:00</b> по Ташкенту в Telegram уходит текстовый отчёт: общая сумма поступлений за
+              текущую неделю (с понедельника 00:00 до пятницы 18:00 или до момента отправки) и разбивка по каждому
+              проекту — те же данные, что в разделе «Оплаты» по дате зачисления (<code style={{ fontSize: 12 }}>paid_at</code>
+              ). Получатель — привязанный Telegram; у нескольких администраторов с chat id — всем админам.
+            </div>
+            {reportMsg && (
+              <div
+                style={{
+                  marginBottom: 12,
+                  padding: '10px 12px',
+                  borderRadius: 9,
+                  fontSize: 13,
+                  background: reportMsg.startsWith('Ошибка') ? '#fef0f0' : '#e8f5ee',
+                  color: reportMsg.startsWith('Ошибка') ? '#b91c1c' : '#1a6b3c',
+                }}
+              >
+                {reportMsg}
+              </div>
+            )}
+            <BtnOutline
+              type="button"
+              disabled={reportBusy}
+              onClick={async () => {
+                setReportMsg('')
+                setReportBusy(true)
+                try {
+                  const r = await api.post<{
+                    ok: boolean
+                    detail?: string
+                    period_start?: string
+                    period_end?: string
+                    total?: string
+                    row_count?: number
+                  }>('dashboard/weekly-cash-report/send')
+                  const d = r.data
+                  if (d.ok) {
+                    const from = d.period_start ? new Date(d.period_start).toLocaleString('ru-RU') : ''
+                    const to = d.period_end ? new Date(d.period_end).toLocaleString('ru-RU') : ''
+                    setReportMsg(
+                      `Отправлено. Период: ${from} — ${to}. Строк: ${d.row_count ?? 0}. Сумма: ${d.total ?? '—'}`,
+                    )
+                  } else {
+                    setReportMsg(`Ошибка: ${d.detail || 'не удалось отправить'}`)
+                  }
+                } catch (e: unknown) {
+                  const ax = e as { response?: { data?: { detail?: string } } }
+                  setReportMsg(`Ошибка: ${ax.response?.data?.detail || 'сеть или сервер'}`)
+                } finally {
+                  setReportBusy(false)
+                }
+              }}
+            >
+              {reportBusy ? 'Отправка…' : 'Отправить отчёт сейчас'}
+            </BtnOutline>
+
           </Card>
         )}
         {(user.role === 'employee' || user.role === 'manager') && (
-          <Card style={{ padding: '18px 20px', marginTop: 16 }}>
+          <Card style={{ padding: '22px 24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 12 }}>
               <div>
                 <div style={{ fontSize: 15, fontWeight: 800, color: '#1a1d23' }}>Личный ДДС расходов</div>
@@ -769,6 +784,8 @@ export default function ProfilePage() {
             )}
           </Card>
         )}
+        </div>
+        </div>
       </div>
 
       <Modal

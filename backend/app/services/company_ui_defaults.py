@@ -30,7 +30,34 @@ CANONICAL_CATEGORY_SLUGS: Tuple[str, ...] = (
     "tech_support",
     "events",
     "hosting_domain",
+    # Линии медиа-агентства (Enter Group Media)
+    "influence",
+    "ugc",
+    "media_pr",
+    "outdoor",
 )
+
+# Линии, которые нужны не всем: у остальных компаний они скрыты, пока админ сам не включит.
+MEDIA_LINE_SLUGS: Tuple[str, ...] = ("influence", "ugc", "media_pr", "outdoor")
+
+# Компании со своим набором услуг: при первом запуске видны только эти линии (остальные скрыты, их можно включить в настройках).
+COMPANY_LINE_PROFILES: dict[str, Tuple[str, ...]] = {
+    "enter_media": MEDIA_LINE_SLUGS,
+}
+
+
+def default_line_visible(company_slug: str, category_slug: str) -> bool:
+    profile = COMPANY_LINE_PROFILES.get(company_slug)
+    if profile:
+        return category_slug in profile
+    return category_slug not in MEDIA_LINE_SLUGS
+
+
+def default_line_sort(company_slug: str, category_slug: str, index: int) -> int:
+    profile = COMPANY_LINE_PROFILES.get(company_slug)
+    if profile and category_slug in profile:
+        return profile.index(category_slug)
+    return index + (len(profile) if profile else 0)
 
 DEFAULT_LINE_LABELS: dict[str, str] = {
     "smm": "SMM",
@@ -44,6 +71,10 @@ DEFAULT_LINE_LABELS: dict[str, str] = {
     "tech_support": "Тех. сопр.",
     "events": "Ивенты",
     "hosting_domain": "Хостинг/домен",
+    "influence": "Influence",
+    "ugc": "UGC",
+    "media_pr": "СМИ",
+    "outdoor": "Наружная реклама",
 }
 
 PROJECTS_COST_FIELD_KEYS: Tuple[str, ...] = (
@@ -92,8 +123,8 @@ def ensure_company_ui_rows(db: Session, company_slug: str) -> None:
                     company_slug=company_slug,
                     category_slug=slug,
                     label=DEFAULT_LINE_LABELS.get(slug, slug),
-                    sort_order=i,
-                    is_visible=True,
+                    sort_order=default_line_sort(company_slug, slug, i),
+                    is_visible=default_line_visible(company_slug, slug),
                 )
             )
         did = True
@@ -112,8 +143,8 @@ def ensure_company_ui_rows(db: Session, company_slug: str) -> None:
                     company_slug=company_slug,
                     category_slug=slug,
                     label=DEFAULT_LINE_LABELS.get(slug, slug),
-                    sort_order=i,
-                    is_visible=True,
+                    sort_order=default_line_sort(company_slug, slug, i),
+                    is_visible=default_line_visible(company_slug, slug),
                 )
             )
             did = True

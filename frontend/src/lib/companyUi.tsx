@@ -34,6 +34,10 @@ export const CANONICAL_CATEGORY_SLUGS: readonly string[] = [
   'tech_support',
   'events',
   'hosting_domain',
+  'influence',
+  'ugc',
+  'media_pr',
+  'outdoor',
 ] as const
 
 const DEFAULT_LINE_LABELS: Record<string, string> = {
@@ -48,6 +52,10 @@ const DEFAULT_LINE_LABELS: Record<string, string> = {
   tech_support: 'Тех. сопр.',
   events: 'Ивенты',
   hosting_domain: 'Хостинг/домен',
+  influence: 'Influence',
+  ugc: 'UGC',
+  media_pr: 'СМИ',
+  outdoor: 'Наружная реклама',
 }
 
 const DEFAULT_SEGMENT_LABELS: Record<PaymentsSegmentKey, string> = {
@@ -121,5 +129,9 @@ export function ProjectLineBadge({
   if (cat === 'tech_support') return <span style={{ ...base, color: '#0d9488', background: '#ccfbf1' }}>{text}</span>
   if (cat === 'events') return <span style={{ ...base, color: '#be185d', background: '#fce7f3' }}>{text}</span>
   if (cat === 'hosting_domain') return <span style={{ ...base, color: '#4338ca', background: '#eef2ff' }}>{text}</span>
+  if (cat === 'influence') return <span style={{ ...base, color: '#be185d', background: '#fce7f3' }}>{text}</span>
+  if (cat === 'ugc') return <span style={{ ...base, color: '#7c3aed', background: '#f3e8ff' }}>{text}</span>
+  if (cat === 'media_pr') return <span style={{ ...base, color: '#1d4ed8', background: '#eff4ff' }}>{text}</span>
+  if (cat === 'outdoor') return <span style={{ ...base, color: '#b45309', background: '#fff8ee' }}>{text}</span>
   return <span style={{ ...base, color: '#64748b', background: '#f1f5f9' }}>{text}</span>
 }

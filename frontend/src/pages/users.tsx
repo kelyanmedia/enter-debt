@@ -535,7 +535,7 @@ export default function UsersPage() {
           </BtnOutline>
         </Card>
         {pending.length > 0 && (
-          <Card style={{ marginBottom: 18 }}>
+          <Card style={{ marginBottom: 18, padding: '16px 20px' }}>
             <div style={{ fontWeight: 700, marginBottom: 12, fontSize: 15 }}>Заявки из Telegram (модерация)</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {pending.map((r) => (

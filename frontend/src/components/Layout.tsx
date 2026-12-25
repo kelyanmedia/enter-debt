@@ -29,8 +29,14 @@ type NavItem = {
   activePathPrefix?: string
   /** Раздел «Продажи» — мастер-база лидов, только админ */
   salesClientBase?: boolean
-  /** Пункт «Активы» — виден, когда админ открыл раздел */
+  /** Пункт «Активы» — только в режиме Events (и если раздел открыт пользователю) */
   eventAssets?: boolean
+  /** Режим Events: «Введение» и «Сметы и расходы» */
+  eventControl?: boolean
+  /** Режим WhiteWay: лист месяца */
+  monthSheet?: boolean
+  /** «Настройки»: подсвечивается на всех вкладках (профиль, пользователи, уведомления, общие) */
+  settingsHub?: boolean
   /** Раздел «Продажи» — список компаний менеджера (и админ) */
   salesCompanies?: boolean
   /** Раздел «Продажи» — воронки/kanban: admin + mop */
@@ -84,6 +90,20 @@ const NAV_SECTIONS: NavSection[] = [
       { href: '/received-payments', label: 'Оплаты', icon: '💳', financeTeam: true, financeSectionKey: 'received_payments' },
       { href: '/finance/expenses', label: 'Расходы', icon: '📤', financeTeam: true, financeSectionKey: 'expenses' },
       { href: '/finance/lending', label: 'Кредитование', icon: '🏦', financeTeam: true, financeSectionKey: 'lending' },
+    ],
+  },
+  {
+    title: 'WhiteWay',
+    items: [
+      { href: '/whiteway/import', label: 'Импорт P&L', icon: '📥', monthSheet: true },
+      { href: '/whiteway/month', label: 'Лист месяца', icon: '🗓️', monthSheet: true },
+    ],
+  },
+  {
+    title: 'Events',
+    items: [
+      { href: '/events/intake', label: 'Введение', icon: '📥', eventControl: true },
+      { href: '/events/projects', label: 'Сметы и расходы', icon: '🧾', eventControl: true },
     ],
   },
   {
@@ -168,10 +188,9 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: 'Область админа',
     items: [
-      { href: '/profile', label: 'Профиль', icon: '👤' },
-      { href: '/users', label: 'Пользователи', icon: '👥', adminOnly: true },
+      // Профиль, пользователи, уведомления и общие настройки собраны в одном месте — вкладки внутри «Настроек»
+      { href: '/profile', label: 'Настройки', icon: '⚙️', settingsHub: true },
       { href: '/staff', label: 'Команда', icon: '👷', adminOnly: true },
-      { href: '/notifications', label: 'Уведомления', icon: '🔔' },
       { href: '/archive', label: 'Архив', icon: '🗄️', adminOnly: true },
       { href: '/settings/payments-ui', label: 'Подписи проектов', icon: '🏷️', adminOnly: true },
     ],
@@ -185,6 +204,49 @@ const sectionHeadingStyle: CSSProperties = {
   letterSpacing: '.07em',
   textTransform: 'uppercase',
   padding: '10px 10px 8px',
+}
+
+export const SETTINGS_PATHS = ['/profile', '/users', '/notifications', '/settings/general']
+
+/** Вкладки раздела «Настройки» — показываются над профилем, пользователями, уведомлениями и общими настройками. */
+function SettingsTabs() {
+  const router = useRouter()
+  const { user } = useAuth()
+  if (!user || !SETTINGS_PATHS.includes(router.pathname)) return null
+  const isAdmin = user.role === 'admin'
+  const tabs = [
+    { href: '/profile', label: 'Профиль', icon: '👤', show: true },
+    { href: '/users', label: 'Пользователи', icon: '👥', show: isAdmin },
+    { href: '/notifications', label: 'Уведомления', icon: '🔔', show: user.role !== 'employee' },
+    { href: '/settings/general', label: 'Общие', icon: '🛠️', show: isAdmin },
+  ].filter((t) => t.show)
+  if (tabs.length < 2) return null
+  return (
+    <div style={{ background: '#fff', borderBottom: '1px solid #e8e9ef', padding: '12px 24px 0' }}>
+      <div style={{ fontSize: 10, fontWeight: 600, color: '#8a8fa8', letterSpacing: '.08em', textTransform: 'uppercase', marginBottom: 10 }}>
+        Настройки
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingBottom: 12 }}>
+        {tabs.map((t) => {
+          const on = router.pathname === t.href
+          return (
+            <Link key={t.href} href={t.href} style={{ textDecoration: 'none' }}>
+              <span
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 8, padding: '10px 16px', borderRadius: 10, fontSize: 14,
+                  fontWeight: on ? 700 : 600, border: on ? '1px solid #1a6b3c' : '1px solid #e8e9ef',
+                  background: on ? '#e8f5ee' : '#fafbfc', color: on ? '#1a6b3c' : '#64748b', cursor: 'pointer',
+                }}
+              >
+                <span style={{ fontSize: 17, lineHeight: 1 }} aria-hidden>{t.icon}</span>
+                {t.label}
+              </span>
+            </Link>
+          )
+        })}
+      </div>
+    </div>
+  )
 }
 
 function CompanyWorkspaceSelect({ readOnly }: { readOnly?: boolean }) {
@@ -248,9 +310,11 @@ function CompanyWorkspaceSelect({ readOnly }: { readOnly?: boolean }) {
   )
 }
 
-function filterVisibleNavItems(section: NavSection, assetsOpen: boolean, user: { role: string; can_view_sales?: boolean; can_view_crm?: boolean; can_view_subscriptions?: boolean; can_view_accesses?: boolean }) {
+function filterVisibleNavItems(section: NavSection, assetsOpen: boolean, eventControlOpen: boolean, monthSheetOpen: boolean, user: { role: string; can_view_sales?: boolean; can_view_crm?: boolean; can_view_subscriptions?: boolean; can_view_accesses?: boolean }) {
   return section.items.filter(n => {
-    if (n.eventAssets) return user.role === 'admin' || assetsOpen
+    if (n.eventAssets) return assetsOpen
+    if (n.eventControl) return eventControlOpen
+    if (n.monthSheet) return monthSheetOpen
     if (n.administrationDdsInput) return user.role === 'administration'
     if (n.adminOnly && user.role !== 'admin') return false
     if (
@@ -323,14 +387,20 @@ function NavLinkItem({
 }
 
 export default function Layout({ children }: { children: ReactNode }) {
-  const { user, loading, logout, authBootstrapFailed, retryAuthBootstrap, canSwitchCompany } = useAuth()
+  const { user, loading, logout, authBootstrapFailed, retryAuthBootstrap, canSwitchCompany, companySettings } = useAuth()
   const router = useRouter()
   const [employeeQaOpen, setEmployeeQaOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
   useEffect(() => {
     if (!user) return
     void api.get<{ enabled: boolean }>('event-assets/section').then((r) => setAssetsOpen(!!r.data.enabled)).catch(() => setAssetsOpen(false))
-  }, [user])
+  }, [user, companySettings?.mode])
+  const eventControlOpen =
+    !!user && !!companySettings?.features?.includes('event_control') &&
+    ['admin', 'manager', 'financier', 'administration'].includes(user.role)
+  const monthSheetOpen =
+    !!user && !!companySettings?.features?.includes('month_sheet') &&
+    ['admin', 'manager', 'financier', 'administration', 'accountant'].includes(user.role)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [sidebarManualExpand, setSidebarManualExpand] = useState(false)
 
@@ -599,6 +669,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               WebkitOverflowScrolling: 'touch',
             }}
           >
+            <SettingsTabs />
             {children}
           </div>
         </div>
@@ -739,6 +810,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         </aside>
         <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <SettingsTabs />
             {children}
           </div>
         </div>
@@ -839,7 +911,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <nav style={{ padding: sidebarNarrow ? '8px 6px' : '14px 10px', flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
           {NAV_SECTIONS.map((section, si) => {
             if (section.hideForFinancier && user.role === 'financier') return null
-            const visible = filterVisibleNavItems(section, assetsOpen, user)
+            const visible = filterVisibleNavItems(section, assetsOpen, eventControlOpen, monthSheetOpen, user)
             if (visible.length === 0) return null
             return (
               <div key={section.title} style={{ marginTop: si > 0 ? (sidebarNarrow ? 8 : 12) : 0 }}>
@@ -848,9 +920,11 @@ export default function Layout({ children }: { children: ReactNode }) {
                   <div style={{ height: 1, background: '#e8e9ef', margin: '6px 4px 8px' }} />
                 )}
                 {visible.map(n => {
-                  const active = n.activePathPrefix
-                    ? router.pathname.startsWith(n.activePathPrefix)
-                    : router.pathname === n.href
+                  const active = n.settingsHub
+                    ? SETTINGS_PATHS.includes(router.pathname)
+                    : n.activePathPrefix
+                      ? router.pathname.startsWith(n.activePathPrefix)
+                      : router.pathname === n.href
                   return <NavLinkItem key={n.href} n={n} active={active} narrow={sidebarNarrow} />
                 })}
               </div>
@@ -946,6 +1020,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         </div>
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <SettingsTabs />
             {children}
           </div>
         </div>
