@@ -47,6 +47,7 @@ import app.models.company_asset  # noqa: F401 — имущество
 import app.models.event_asset  # noqa: F401 — активы мероприятий
 import app.models.whiteway_sheet  # noqa: F401 — лист месяца (режим WhiteWay)
 import app.models.event_control  # noqa: F401 — сметы и расходники (режим Events)
+import app.models.claude_usage  # noqa: F401 — общий журнал запросов к Claude
 import app.models.company_setting  # noqa: F401 — режим компании и Claude API
 import app.models.cash_flow  # noqa: F401 — ДДС
 import app.models.company_ui  # noqa: F401 — подписи разделов/линий по компании

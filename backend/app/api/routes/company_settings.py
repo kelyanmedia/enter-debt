@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.companies import COMPANY_LABELS, COMPANY_MODES, COMPANY_SLUG_ORDER, company_default_mode, company_modes_for
+from app.core import claude_usage
 from app.core.config import settings
 from app.core.event_ai import CLAUDE_MODEL_IDS, CLAUDE_MODELS, check_key
 from app.core.security import get_current_user, require_admin
@@ -244,3 +245,9 @@ def check_claude_key(db: Session = Depends(get_db), user: User = Depends(require
         raise HTTPException(status_code=400, detail="Ключ не задан")
     _run_check(db, get_request_company())
     return _out(db, user)
+
+
+@router.get("/claude-usage")
+def claude_usage_report(month: Optional[str] = None, user: User = Depends(require_admin)) -> Dict[str, Any]:
+    """Сколько запросов ушло в Claude по дням месяца. Журнал общий: админ любой компании видит всю систему."""
+    return claude_usage.month_report(month)

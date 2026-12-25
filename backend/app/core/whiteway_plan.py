@@ -373,7 +373,7 @@ def ai_review(plan: Dict[str, Any], api_key: str, model: str) -> None:
         "notes": ai._arr(ai._obj({"month": ai._s("YYYY-MM или пусто"), "level": ai._s("info | warning | error"), "title": ai._s("Коротко"), "detail": ai._s("Пояснение с цифрами")})),
     })
     try:
-        data, _tin, _tout, served = ai._call(api_key, model, AI_SYSTEM, "\n".join(lines), schema, "medium")
+        data, _tin, _tout, served = ai._call(api_key, model, AI_SYSTEM, "\n".join(lines), schema, "medium", "whiteway_import")
     except Exception as e:  # noqa: BLE001 — любой сбой ИИ не должен мешать импорту
         plan["ai"] = {"used": False, "model": model, "summary": None, "error": str(e)[:400]}
         return

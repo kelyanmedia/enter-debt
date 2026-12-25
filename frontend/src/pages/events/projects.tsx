@@ -420,7 +420,7 @@ function CheckTab({ p, onReview, reviewing, claudeReady }: { p: ProjectFull; onR
             {reviewing ? 'Анализирую, до минуты…' : p.ai_review ? 'Проверить заново' : 'Запустить проверку'}
           </BtnPrimary>
         </div>
-        {!claudeReady && <div style={{ fontSize: 12, color: '#b45309', marginTop: 10 }}>Нужен ключ Claude API: «Настройки → Общие».</div>}
+        {!claudeReady && <div style={{ fontSize: 12, color: '#b45309', marginTop: 10 }}>Нужен ключ Claude API: «Настройки → Claude API».</div>}
         {p.ai_review_status === 'error' && (
           <div style={{ fontSize: 13, color: '#b91c1c', background: '#fef0f0', borderRadius: 8, padding: '9px 12px', marginTop: 12 }}>{p.ai_review_error}</div>
         )}

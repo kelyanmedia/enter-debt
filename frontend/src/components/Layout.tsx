@@ -35,6 +35,8 @@ type NavItem = {
   eventControl?: boolean
   /** Режим WhiteWay: лист месяца */
   monthSheet?: boolean
+  /** «Подписки»: один пункт на все категории /subscriptions/* (кроме «Активов» — они в Events) */
+  subscriptionsHub?: boolean
   /** «Настройки»: подсвечивается на всех вкладках (профиль, пользователи, уведомления, общие) */
   settingsHub?: boolean
   /** Раздел «Продажи» — список компаний менеджера (и админ) */
@@ -50,7 +52,7 @@ type NavItem = {
   financeSectionKey?: 'ceo' | 'pl' | 'cashflow' | 'projects_cost' | 'received_payments' | 'expenses' | 'lending'
 }
 
-type NavSection = { title: string; items: NavItem[]; hideForFinancier?: boolean }
+type NavSection = { title: string; items: NavItem[]; hideForFinancier?: boolean; hideTitle?: boolean }
 
 const NAV_SECTIONS: NavSection[] = [
   {
@@ -90,6 +92,9 @@ const NAV_SECTIONS: NavSection[] = [
       { href: '/received-payments', label: 'Оплаты', icon: '💳', financeTeam: true, financeSectionKey: 'received_payments' },
       { href: '/finance/expenses', label: 'Расходы', icon: '📤', financeTeam: true, financeSectionKey: 'expenses' },
       { href: '/finance/lending', label: 'Кредитование', icon: '🏦', financeTeam: true, financeSectionKey: 'lending' },
+      { href: '/staff', label: 'Команда', icon: '👷', adminOnly: true },
+      // Все категории (бытовые, номера, подписки, доступы, имущество) — вкладками внутри раздела
+      { href: '/subscriptions/household', label: 'Подписки', icon: '📑', subscriptionsHub: true },
     ],
   },
   {
@@ -104,37 +109,7 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { href: '/events/intake', label: 'Введение', icon: '📥', eventControl: true },
       { href: '/events/projects', label: 'Сметы и расходы', icon: '🧾', eventControl: true },
-    ],
-  },
-  {
-    title: 'Подписки',
-    hideForFinancier: true,
-    items: [
-      {
-        href: '/subscriptions/household',
-        label: 'Подписки',
-        icon: '📑',
-        activePathPrefix: '/subscriptions/household',
-      },
-      {
-        href: '/subscriptions/accesses',
-        label: 'Доступы',
-        icon: '🔐',
-        activePathPrefix: '/subscriptions/accesses',
-      },
-      {
-        href: '/subscriptions/property',
-        label: 'Имущество',
-        icon: '🏷️',
-        activePathPrefix: '/subscriptions/property',
-      },
-      {
-        href: '/subscriptions/assets',
-        label: 'Активы',
-        icon: '📦',
-        activePathPrefix: '/subscriptions/assets',
-        eventAssets: true,
-      },
+      { href: '/subscriptions/assets', label: 'Активы', icon: '📦', activePathPrefix: '/subscriptions/assets', eventAssets: true },
     ],
   },
   {
@@ -186,14 +161,10 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    title: 'Область админа',
-    items: [
-      // Профиль, пользователи, уведомления и общие настройки собраны в одном месте — вкладки внутри «Настроек»
-      { href: '/profile', label: 'Настройки', icon: '⚙️', settingsHub: true },
-      { href: '/staff', label: 'Команда', icon: '👷', adminOnly: true },
-      { href: '/archive', label: 'Архив', icon: '🗄️', adminOnly: true },
-      { href: '/settings/payments-ui', label: 'Подписи проектов', icon: '🏷️', adminOnly: true },
-    ],
+    // Профиль, пользователи, уведомления, режим компании, Claude API, подписи проектов и архив — вкладки внутри
+    title: 'Настройки',
+    hideTitle: true,
+    items: [{ href: '/profile', label: 'Настройки', icon: '⚙️', settingsHub: true }],
   },
 ]
 
@@ -206,9 +177,9 @@ const sectionHeadingStyle: CSSProperties = {
   padding: '10px 10px 8px',
 }
 
-export const SETTINGS_PATHS = ['/profile', '/users', '/notifications', '/settings/general']
+export const SETTINGS_PATHS = ['/profile', '/users', '/notifications', '/settings/general', '/settings/claude', '/settings/payments-ui', '/archive']
 
-/** Вкладки раздела «Настройки» — показываются над профилем, пользователями, уведомлениями и общими настройками. */
+/** Вкладки раздела «Настройки». Админ видит все; остальным — только своё (профиль и уведомления). */
 function SettingsTabs() {
   const router = useRouter()
   const { user } = useAuth()
@@ -218,7 +189,10 @@ function SettingsTabs() {
     { href: '/profile', label: 'Профиль', icon: '👤', show: true },
     { href: '/users', label: 'Пользователи', icon: '👥', show: isAdmin },
     { href: '/notifications', label: 'Уведомления', icon: '🔔', show: user.role !== 'employee' },
-    { href: '/settings/general', label: 'Общие', icon: '🛠️', show: isAdmin },
+    { href: '/settings/general', label: 'Режим компании', icon: '🛠️', show: isAdmin },
+    { href: '/settings/claude', label: 'Claude API', icon: '🤖', show: isAdmin },
+    { href: '/settings/payments-ui', label: 'Подписи проектов', icon: '🏷️', show: isAdmin },
+    { href: '/archive', label: 'Архив', icon: '🗄️', show: isAdmin },
   ].filter((t) => t.show)
   if (tabs.length < 2) return null
   return (
@@ -315,6 +289,11 @@ function filterVisibleNavItems(section: NavSection, assetsOpen: boolean, eventCo
     if (n.eventAssets) return assetsOpen
     if (n.eventControl) return eventControlOpen
     if (n.monthSheet) return monthSheetOpen
+    if (n.subscriptionsHub) {
+      if (user.role === 'financier') return false
+      if (user.role === 'administration') return !!user.can_view_subscriptions || !!user.can_view_accesses
+      return true
+    }
     if (n.administrationDdsInput) return user.role === 'administration'
     if (n.adminOnly && user.role !== 'admin') return false
     if (
@@ -915,11 +894,17 @@ export default function Layout({ children }: { children: ReactNode }) {
             if (visible.length === 0) return null
             return (
               <div key={section.title} style={{ marginTop: si > 0 ? (sidebarNarrow ? 8 : 12) : 0 }}>
-                {!sidebarNarrow && <div style={sectionHeadingStyle}>{section.title}</div>}
-                {sidebarNarrow && si > 0 && (
+                {!sidebarNarrow && !section.hideTitle && <div style={sectionHeadingStyle}>{section.title}</div>}
+                {(sidebarNarrow || section.hideTitle) && si > 0 && (
                   <div style={{ height: 1, background: '#e8e9ef', margin: '6px 4px 8px' }} />
                 )}
                 {visible.map(n => {
+                  if (n.subscriptionsHub) {
+                    // Роль «Администрация» без доступа к подпискам попадает сразу в «Доступы»
+                    const href = user.role === 'administration' && !user.can_view_subscriptions ? '/subscriptions/accesses' : n.href
+                    const on = router.pathname.startsWith('/subscriptions') && !router.pathname.startsWith('/subscriptions/assets')
+                    return <NavLinkItem key={n.href} n={{ ...n, href }} active={on} narrow={sidebarNarrow} />
+                  }
                   const active = n.settingsHub
                     ? SETTINGS_PATHS.includes(router.pathname)
                     : n.activePathPrefix

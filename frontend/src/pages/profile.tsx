@@ -113,6 +113,7 @@ export default function ProfilePage() {
 
   useEffect(() => {
     if (user?.role !== 'employee' && user?.role !== 'manager') return
+    if (!user.team_expense_control_enabled) return
     let cancelled = false
     setPersonalMsg('')
     api
@@ -129,7 +130,7 @@ export default function ProfilePage() {
     return () => {
       cancelled = true
     }
-  }, [user?.role, personalMonth])
+  }, [user?.role, user?.team_expense_control_enabled, personalMonth])
 
   useEffect(() => {
     if (user?.role !== 'admin') return
@@ -232,7 +233,6 @@ export default function ProfilePage() {
             gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
             gap: 20,
             alignItems: 'start',
-            maxWidth: 1120,
           }}
         >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
@@ -743,7 +743,8 @@ export default function ProfilePage() {
 
           </Card>
         )}
-        {(user.role === 'employee' || user.role === 'manager') && (
+        {/* Сотруднику без контроля расходов блок не нужен — только учётная запись и Telegram */}
+        {(user.role === 'employee' || user.role === 'manager') && user.team_expense_control_enabled && (
           <Card style={{ padding: '22px 24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 12 }}>
               <div>
@@ -754,11 +755,6 @@ export default function ProfilePage() {
               </div>
               <Input type="month" value={personalMonth} onChange={(e) => setPersonalMonth(e.target.value)} style={{ maxWidth: 150 }} />
             </div>
-            {!user.team_expense_control_enabled && (
-              <div style={{ fontSize: 12, color: '#b45309', marginBottom: 10 }}>
-                Администратор ещё не включил контроль расходов командой для вашего аккаунта.
-              </div>
-            )}
             {personalMsg && <div style={{ fontSize: 12, color: '#b91c1c', marginBottom: 10 }}>{personalMsg}</div>}
             {personalRows.length === 0 ? (
               <div style={{ fontSize: 13, color: '#94a3b8' }}>За выбранный месяц расходов нет.</div>

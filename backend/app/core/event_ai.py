@@ -14,7 +14,7 @@ import openpyxl
 
 MAX_CELLS = 40_000  # больше — файл не похож на смету; просим загрузить нужный лист отдельно
 
-# Модели, которые можно выбрать в «Настройки → Общие»
+# Модели, которые можно выбрать в «Настройки → Claude API»
 CLAUDE_MODELS: List[Dict[str, str]] = [
     {"id": "claude-opus-5-5", "label": "Claude Opus 5.5", "hint": "Рекомендуется: точный разбор сложных смет"},
     {"id": "claude-sonnet-5-5", "label": "Claude Sonnet 5.5", "hint": "В 2 раза дешевле, быстрее; для типовых файлов"},
@@ -200,7 +200,7 @@ class _ModelUnavailable(Exception):
 def _friendly(e: Exception, model: str) -> EventAIError:
     """Ошибки SDK → понятный текст для пользователя."""
     if isinstance(e, anthropic.AuthenticationError):
-        return EventAIError("Claude API отклонил ключ: он неверный или отозван. Проверьте ключ в «Настройки → Общие».")
+        return EventAIError("Claude API отклонил ключ: он неверный или отозван. Проверьте ключ в «Настройки → Claude API».")
     if isinstance(e, anthropic.RateLimitError):
         return EventAIError("Claude API: слишком много запросов подряд. Подождите минуту и попробуйте снова.")
     if isinstance(e, anthropic.APIStatusError):
@@ -235,7 +235,25 @@ def _call_once(client: "anthropic.Anthropic", model: str, system: str, user_text
         raise _ModelUnavailable(str(e)) from e
 
 
-def _call(api_key: str, model: str, system: str, user_text: str, schema: Dict[str, Any], effort: str) -> Tuple[Dict[str, Any], int, int, str]:
+def _call(
+    api_key: str, model: str, system: str, user_text: str, schema: Dict[str, Any], effort: str, feature: str = "other",
+) -> Tuple[Dict[str, Any], int, int, str]:
+    """Запрос к Claude + запись в общий журнал запросов (Настройки → Claude API)."""
+    import time
+
+    from app.core import claude_usage
+
+    started = time.monotonic()
+    try:
+        data, t_in, t_out, served = _call_raw(api_key, model, system, user_text, schema, effort)
+    except Exception as e:
+        claude_usage.record(feature, model, False, error=str(e), duration_ms=int((time.monotonic() - started) * 1000))
+        raise
+    claude_usage.record(feature, served, True, t_in, t_out, duration_ms=int((time.monotonic() - started) * 1000))
+    return data, t_in, t_out, served
+
+
+def _call_raw(api_key: str, model: str, system: str, user_text: str, schema: Dict[str, Any], effort: str) -> Tuple[Dict[str, Any], int, int, str]:
     """Запрос с запасными моделями. Возвращает (данные, токены вход, токены выход, модель, которая ответила)."""
     client = anthropic.Anthropic(api_key=api_key, max_retries=3, timeout=600)
     chain = [model] + [m for m in FALLBACK_ORDER if m != model]
@@ -255,7 +273,7 @@ def _call(api_key: str, model: str, system: str, user_text: str, schema: Dict[st
             "Ни одна модель Claude недоступна для этого ключа. Проверьте ключ и доступ к моделям на console.anthropic.com."
         )
     if msg.stop_reason == "refusal":
-        raise EventAIError("Claude отказался обрабатывать этот файл. Попробуйте другую модель в «Настройки → Общие».")
+        raise EventAIError("Claude отказался обрабатывать этот файл. Попробуйте другую модель в «Настройки → Claude API».")
     if msg.stop_reason == "max_tokens":
         raise EventAIError("Файл слишком большой: ответ ИИ не поместился. Разделите файл на части.")
     text = next((b.text for b in msg.content if b.type == "text"), "")
@@ -309,7 +327,7 @@ def extract_document(
         f"Существующие проекты в системе (для match_project_id):\n{projects}\n\n"
         f"Имя файла: {filename}\n\nСодержимое файла:\n{file_text}"
     )
-    return _call(api_key, model, SYSTEM, user_text, SCHEMA, "medium")
+    return _call(api_key, model, SYSTEM, user_text, SCHEMA, "medium", "events_extract")
 
 
 REVIEW_SCHEMA: Dict[str, Any] = _obj({
@@ -356,7 +374,7 @@ def review_project(
         ],
         "already_found_by_program": known_issues,
     }
-    return _call(api_key, model, REVIEW_SYSTEM, json.dumps(payload, ensure_ascii=False, indent=1), REVIEW_SCHEMA, "high")
+    return _call(api_key, model, REVIEW_SYSTEM, json.dumps(payload, ensure_ascii=False, indent=1), REVIEW_SCHEMA, "high", "events_review")
 
 
 def default_model(model: Optional[str]) -> str:

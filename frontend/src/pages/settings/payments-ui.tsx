@@ -89,7 +89,7 @@ export default function PaymentsUiSettingsPage() {
             flexDirection: 'column',
           }}
         >
-      <div style={{ padding: '22px 24px 28px', maxWidth: 900, width: '100%', boxSizing: 'border-box', flex: '1 1 auto' }}>
+      <div style={{ padding: '22px 24px 28px', width: '100%', boxSizing: 'border-box', flex: '1 1 auto' }}>
         <div
           style={{
             marginBottom: 18,
@@ -134,8 +134,8 @@ export default function PaymentsUiSettingsPage() {
         {loading ? (
           <div style={{ color: '#64748b', fontSize: 14 }}>Загрузка…</div>
         ) : (
-          <>
-            <div id="payments-ui-segments" style={{ scrollMarginTop: 72 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 20, alignItems: 'start' }}>
+            <div id="payments-ui-segments" style={{ scrollMarginTop: 72, minWidth: 0 }}>
               <Card style={{ marginBottom: 20, padding: 18 }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
                 <div style={{ fontWeight: 700, marginBottom: 0, fontSize: 14 }}>Разделы (табы)</div>
@@ -223,7 +223,7 @@ export default function PaymentsUiSettingsPage() {
             </Card>
             </div>
 
-            <div id="payments-ui-lines" style={{ scrollMarginTop: 72 }}>
+            <div id="payments-ui-lines" style={{ scrollMarginTop: 72, minWidth: 0 }}>
             <Card style={{ marginBottom: 20, padding: 18 }}>
               <div style={{ fontWeight: 700, marginBottom: 12, fontSize: 14 }}>Линии (категории проектов)</div>
               <p style={{ fontSize: 12, color: '#64748b', marginBottom: 14, lineHeight: 1.45 }}>
@@ -307,7 +307,7 @@ export default function PaymentsUiSettingsPage() {
               </div>
             </Card>
             </div>
-          </>
+          </div>
         )}
       </div>
       </div>

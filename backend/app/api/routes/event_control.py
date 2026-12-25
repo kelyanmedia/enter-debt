@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.routes.company_settings import _key_row, company_has_feature, get_claude_api_key, get_claude_model
 from app.core import event_ai, event_checks
 from app.core.security import get_current_user
-from app.db.database import get_db, get_request_company, open_session_for_company
+from app.db.database import get_db, get_request_company, open_session_for_company, set_company_context
 from app.models.company_setting import CompanySetting
 from app.models.event_control import EventDocument, EventLineLog, EventLineMark, EventProject
 from app.models.user import User
@@ -179,6 +179,7 @@ def _build_report(data: Dict[str, Any], project: EventProject, created: bool, is
 
 
 def _process(slug: str, doc_id: int, api_key: str, model: str) -> None:
+    set_company_context(slug)  # поток свой: метка компании нужна журналу запросов Claude
     db = open_session_for_company(slug)
     try:
         doc = db.query(EventDocument).filter(EventDocument.id == doc_id).first()
@@ -259,7 +260,7 @@ async def upload(file: UploadFile = File(...), db: Session = Depends(get_db), us
     _ensure(db, user)
     api_key = get_claude_api_key(db)
     if not api_key:
-        raise HTTPException(status_code=400, detail="Не задан ключ Claude API. Администратор добавляет его в «Настройки → Общие».")
+        raise HTTPException(status_code=400, detail="Не задан ключ Claude API. Администратор добавляет его в «Настройки → Claude API».")
     name = (file.filename or "file.xlsx").strip()
     if not name.lower().endswith((".xlsx", ".xlsm")):
         raise HTTPException(status_code=400, detail="Пока принимаются только файлы Excel (.xlsx). Старый .xls сохраните как .xlsx.")
@@ -640,6 +641,7 @@ def delete_project(project_id: int, db: Session = Depends(get_db), user: User = 
 
 
 def _review(slug: str, project_id: int, api_key: str, model: str, payload: Dict[str, Any], meta: Dict[str, Any]) -> None:
+    set_company_context(slug)  # поток свой: метка компании нужна журналу запросов Claude
     db = open_session_for_company(slug)
     try:
         p = db.query(EventProject).filter(EventProject.id == project_id).first()
@@ -677,7 +679,7 @@ def ai_review(project_id: int, db: Session = Depends(get_db), user: User = Depen
     p = _get_project(db, project_id)
     api_key = get_claude_api_key(db)
     if not api_key:
-        raise HTTPException(status_code=400, detail="Не задан ключ Claude API. Администратор добавляет его в «Настройки → Общие».")
+        raise HTTPException(status_code=400, detail="Не задан ключ Claude API. Администратор добавляет его в «Настройки → Claude API».")
     if p.ai_review_status == "running":
         return _project_view(db, p, full=True)
     est_doc, exp_doc = _latest(db, p.id, "estimate"), _latest(db, p.id, "expense_sheet")

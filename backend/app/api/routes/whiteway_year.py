@@ -70,6 +70,7 @@ def _existing(db: Session, slug: str) -> Dict[str, Any]:
 # ---------- Анализ ----------
 
 def _analyze(slug: str, import_id: int, api_key: Optional[str], model: str) -> None:
+    set_company_context(slug)  # поток свой: метка компании нужна журналу запросов Claude
     db = open_session_for_company(slug)
     try:
         imp = db.query(WwImport).filter(WwImport.id == import_id).first()

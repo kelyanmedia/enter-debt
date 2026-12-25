@@ -261,7 +261,7 @@ function Review({ imp, plan, claudeReady, canApply, onChanged }: {
           {plan.ai.used ? plan.ai.summary : (
             <>Все суммы посчитаны кодом по вашей таблице — ИИ на них не влияет. {plan.ai.error
               ? <span style={{ color: '#b91c1c' }}>ИИ не ответил: {plan.ai.error}</span>
-              : claudeReady ? 'ИИ не участвовал в этом разборе.' : <>Чтобы ИИ дополнительно проверил названия клиентов, статьи расходов и дал замечания финансиста, добавьте ключ Claude в <Link href="/settings/general" style={{ color: '#1f5fa8', fontWeight: 600 }}>Настройки → Общие</Link> и загрузите файл ещё раз.</>}</>
+              : claudeReady ? 'ИИ не участвовал в этом разборе.' : <>Чтобы ИИ дополнительно проверил названия клиентов, статьи расходов и дал замечания финансиста, добавьте ключ Claude в <Link href="/settings/claude" style={{ color: '#1f5fa8', fontWeight: 600 }}>Настройки → Claude API</Link> и загрузите файл ещё раз.</>}</>
           )}
           {plan.ai.categories_set && plan.ai.categories_set.length > 0 && <div style={{ marginTop: 6, color: '#64748b' }}>ИИ подобрал статьи ДДС для: {plan.ai.categories_set.join(', ')}.</div>}
         </div>

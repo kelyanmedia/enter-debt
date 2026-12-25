@@ -235,7 +235,7 @@ export default function EventIntakePage() {
           {status?.claude_ready && (status.key_status === 'invalid' || status.key_status === 'network' || status.key_status === 'no_model') && (
             <div style={{ background: status.key_status === 'invalid' ? '#fef0f0' : '#fff7e6', border: `1px solid ${status.key_status === 'invalid' ? '#f5c2c2' : '#f5dfae'}`, color: status.key_status === 'invalid' ? '#991b1b' : '#92400e', borderRadius: 12, padding: '12px 16px', fontSize: 13, lineHeight: 1.5 }}>
               <b>{status.key_status === 'invalid' ? 'Ключ Claude API не принят' : 'Проверьте ключ Claude API'}</b> — {status.key_error}{' '}
-              {user?.role === 'admin' && <Link href="/settings/general" style={{ color: 'inherit', fontWeight: 700 }}>Открыть настройки</Link>}
+              {user?.role === 'admin' && <Link href="/settings/claude" style={{ color: 'inherit', fontWeight: 700 }}>Открыть настройки</Link>}
             </div>
           )}
           {status?.claude_ready && status.key_status === 'ok' && (
@@ -245,8 +245,8 @@ export default function EventIntakePage() {
             <div style={{ background: '#fff7e6', border: '1px solid #f5dfae', color: '#92400e', borderRadius: 12, padding: '12px 16px', fontSize: 13, lineHeight: 1.5 }}>
               <b>Ключ Claude API не задан</b> — без него файлы не разбираются.{' '}
               {user?.role === 'admin'
-                ? <Link href="/settings/general" style={{ color: '#92400e', fontWeight: 700 }}>Добавить ключ в «Настройки → Общие»</Link>
-                : 'Попросите администратора добавить ключ в «Настройки → Общие».'}
+                ? <Link href="/settings/claude" style={{ color: '#92400e', fontWeight: 700 }}>Добавить ключ в «Настройки → Claude API»</Link>
+                : 'Попросите администратора добавить ключ в «Настройки → Claude API».'}
             </div>
           )}
 
