@@ -6,13 +6,32 @@ import { useAuth } from '@/context/AuthContext'
 import api from '@/lib/api'
 import { apiError, dateTime, EventDoc, LEVEL_STYLE, money } from '@/lib/eventControl'
 
-const STAGES: { id: string; label: string }[] = [
-  { id: 'received', label: 'Файл получен' },
-  { id: 'reading', label: 'Читаю листы и ячейки' },
-  { id: 'ai', label: 'ИИ изучает файл' },
-  { id: 'checking', label: 'Проверяю арифметику' },
-  { id: 'saving', label: 'Раскладываю по проекту' },
+const STAGES: { id: string; label: string; hint: string }[] = [
+  { id: 'received', label: 'Файл получен', hint: 'Файл сохранён на сервере и поставлен в разбор.' },
+  { id: 'reading', label: 'Читаю листы', hint: 'Открываю книгу Excel: листы, строки, формулы и суммы.' },
+  { id: 'ai', label: 'ИИ изучает файл', hint: 'Claude определяет, смета это или расходник, и раскладывает строки по структуре. Обычно до минуты, на больших файлах — до трёх.' },
+  { id: 'checking', label: 'Проверяю арифметику', hint: 'Пересчитываю итоги программой и ищу расхождения с тем, что написано в файле.' },
+  { id: 'saving', label: 'Раскладываю по проекту', hint: 'Привязываю файл к проекту и сохраняю строки.' },
 ]
+const stageIndex = (stage: string | null) => Math.max(0, STAGES.findIndex((s) => s.id === stage))
+const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
+
+/** Сколько секунд идёт разбор: от загрузки, а после «Разобрать заново» — от момента, когда страница увидела файл. */
+function useElapsed(doc: EventDoc | null): number {
+  const [now, setNow] = useState(() => Date.now())
+  const seenAt = useRef<{ id: number; at: number } | null>(null)
+  const processing = doc?.status === 'processing'
+  useEffect(() => {
+    if (!processing) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [processing])
+  if (!doc || !processing) return 0
+  if (seenAt.current?.id !== doc.id) seenAt.current = { id: doc.id, at: Date.now() }
+  const created = doc.created_at ? new Date(doc.created_at).getTime() : NaN
+  const fresh = Number.isFinite(created) && Date.now() - created < 15 * 60 * 1000 && created <= Date.now()
+  return Math.max(0, Math.round((now - (fresh ? created : seenAt.current.at)) / 1000))
+}
 
 function IssueChips({ doc }: { doc: EventDoc }) {
   const c = doc.issue_counts
@@ -29,34 +48,91 @@ function IssueChips({ doc }: { doc: EventDoc }) {
   )
 }
 
-function Progress({ doc }: { doc: EventDoc }) {
-  const idx = Math.max(0, STAGES.findIndex((s) => s.id === doc.stage))
+function Spinner({ size = 16 }: { size?: number }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {STAGES.map((s, i) => {
-        const done = i < idx
-        const now = i === idx
-        return (
-          <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 10, opacity: i > idx ? 0.4 : 1 }}>
-            <span
-              style={{
-                width: 22, height: 22, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: 12, fontWeight: 700, flexShrink: 0,
-                background: done ? '#1a6b3c' : now ? '#e8f5ee' : '#f1f5f9', color: done ? '#fff' : '#1a6b3c',
-                border: now ? '2px solid #1a6b3c' : '2px solid transparent', boxSizing: 'border-box',
-                animation: now ? 'ecPulse 1.2s ease-in-out infinite' : undefined,
-              }}
-            >
-              {done ? '✓' : i + 1}
-            </span>
-            <span style={{ fontSize: 14, fontWeight: now ? 700 : 500, color: '#1a1d23' }}>
-              {s.label}
-              {now && s.id === 'ai' && doc.model ? <span style={{ color: '#8a8fa8', fontWeight: 500 }}> · {doc.model}, обычно до минуты</span> : null}
-              {now ? '…' : ''}
-            </span>
+    <span
+      aria-hidden
+      style={{
+        width: size, height: size, borderRadius: '50%', border: '2px solid #cfe5d8', borderTopColor: '#1a6b3c',
+        display: 'inline-block', flexShrink: 0, animation: 'ecSpin .8s linear infinite', boxSizing: 'border-box',
+      }}
+    />
+  )
+}
+
+function Progress({ doc }: { doc: EventDoc }) {
+  const idx = stageIndex(doc.stage)
+  const elapsed = useElapsed(doc)
+  const cur = STAGES[idx]
+  // Полоса: пройденные шаги целиком + половина текущего — чтобы было видно движение, а не «0% → 100%»
+  const pct = Math.round(((idx + 0.5) / STAGES.length) * 100)
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginBottom: 14 }}>
+        <Spinner size={22} />
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <div style={{ fontSize: 17, fontWeight: 700, color: '#1a1d23' }}>
+            {cur.label}…{cur.id === 'ai' && doc.model ? <span style={{ fontWeight: 500, color: '#8a8fa8' }}> · {doc.model}</span> : null}
           </div>
-        )
-      })}
+          <div style={{ fontSize: 13, color: '#64748b', marginTop: 3, lineHeight: 1.45 }}>{cur.hint}</div>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div style={{ fontSize: 22, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: '#1a1d23' }}>{mmss(elapsed)}</div>
+          <div style={{ fontSize: 12, color: '#8a8fa8' }}>шаг {idx + 1} из {STAGES.length}</div>
+        </div>
+      </div>
+      <div style={{ height: 8, borderRadius: 4, background: '#eef0f4', overflow: 'hidden' }}>
+        <div style={{ height: '100%', width: `${pct}%`, borderRadius: 4, background: 'linear-gradient(90deg,#1a6b3c,#3fa36b,#1a6b3c)', backgroundSize: '200% 100%', animation: 'ecFlow 1.6s linear infinite', transition: 'width .6s ease' }} />
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${STAGES.length}, minmax(0, 1fr))`, gap: 8, marginTop: 14 }}>
+        {STAGES.map((s, i) => {
+          const done = i < idx
+          const now = i === idx
+          return (
+            <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, opacity: i > idx ? 0.45 : 1 }}>
+              <span
+                style={{
+                  width: 24, height: 24, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: 12, fontWeight: 700, flexShrink: 0, boxSizing: 'border-box',
+                  background: done ? '#1a6b3c' : now ? '#e8f5ee' : '#f1f5f9', color: done ? '#fff' : now ? '#1a6b3c' : '#64748b',
+                  border: now ? '2px solid #1a6b3c' : '2px solid transparent',
+                  animation: now ? 'ecPulse 1.2s ease-in-out infinite' : undefined,
+                }}
+              >
+                {done ? '✓' : i + 1}
+              </span>
+              <span style={{ fontSize: 13, fontWeight: now ? 700 : 500, color: '#1a1d23', lineHeight: 1.25 }}>{s.label}</span>
+            </div>
+          )
+        })}
+      </div>
+      {elapsed > 300 && (
+        <div style={{ marginTop: 14, fontSize: 13, color: '#92400e', background: '#fff7e6', border: '1px solid #f5dfae', borderRadius: 10, padding: '10px 14px', lineHeight: 1.45 }}>
+          Разбор идёт дольше обычного. Страницу можно закрыть — файл доразберётся сам. Если статус не изменится ещё несколько минут, обновите страницу.
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Статус файла в списке: для обрабатываемого — текущий шаг и мини-полоса. */
+function RowStatus({ doc }: { doc: EventDoc }) {
+  if (doc.status === 'done') {
+    return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: '#1a6b3c', background: '#e8f5ee', borderRadius: 20, padding: '4px 10px' }}>✓ {doc.kind_label}</span>
+  }
+  if (doc.status === 'error') {
+    return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: '#b91c1c', background: '#fef0f0', borderRadius: 20, padding: '4px 10px' }}>✕ не разобран</span>
+  }
+  const idx = stageIndex(doc.stage)
+  return (
+    <div style={{ minWidth: 190 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, color: '#1a1d23' }}>
+        <Spinner size={14} />
+        {STAGES[idx].label}… <span style={{ fontWeight: 500, color: '#8a8fa8' }}>{idx + 1}/{STAGES.length}</span>
+      </div>
+      <div style={{ height: 4, borderRadius: 2, background: '#eef0f4', marginTop: 6, overflow: 'hidden' }}>
+        <div style={{ height: '100%', width: `${((idx + 0.5) / STAGES.length) * 100}%`, background: '#1a6b3c', borderRadius: 2, transition: 'width .6s ease' }} />
+      </div>
     </div>
   )
 }
@@ -183,6 +259,14 @@ export default function EventIntakePage() {
     void loadDocs()
   }, [loadDocs])
 
+  // Пока хоть один файл в разборе — обновляем список, чтобы шаг был виден и в таблице
+  const anyProcessing = docs.some((d) => d.status === 'processing')
+  useEffect(() => {
+    if (!anyProcessing) return
+    const t = setInterval(() => void loadDocs(), 2500)
+    return () => clearInterval(t)
+  }, [anyProcessing, loadDocs])
+
   const open = useCallback(async (id: number) => {
     try {
       setActive((await api.get<EventDoc>(`event-control/documents/${id}`)).data)
@@ -190,6 +274,28 @@ export default function EventIntakePage() {
       setError(apiError(e, 'Не удалось открыть файл'))
     }
   }, [])
+
+  // После обновления страницы сам открываем файл, который ещё разбирается, — чтобы был виден ход работы
+  const autoOpened = useRef(false)
+  useEffect(() => {
+    if (autoOpened.current || active) return
+    const p = docs.find((d) => d.status === 'processing')
+    if (p) { autoOpened.current = true; void open(p.id) }
+  }, [docs, active, open])
+
+  const [retrying, setRetrying] = useState(false)
+  const retry = async (id: number) => {
+    setRetrying(true)
+    setError('')
+    try {
+      setActive((await api.post<EventDoc>(`event-control/documents/${id}/retry`)).data)
+      void loadDocs()
+    } catch (e) {
+      setError(apiError(e, 'Не удалось запустить разбор заново'))
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   // Опрос, пока файл обрабатывается
   useEffect(() => {
@@ -228,10 +334,10 @@ export default function EventIntakePage() {
 
   return (
     <Layout>
-      <style>{'@keyframes ecPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(26,107,60,.35) } 50% { box-shadow: 0 0 0 6px rgba(26,107,60,0) } }'}</style>
+      <style>{'@keyframes ecPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(26,107,60,.35) } 50% { box-shadow: 0 0 0 6px rgba(26,107,60,0) } } @keyframes ecSpin { to { transform: rotate(360deg) } } @keyframes ecFlow { to { background-position: -200% 0 } } @keyframes ecIn { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }'}</style>
       <PageHeader title="Введение" subtitle="Загрузите смету или расходник — ИИ изучит файл, разложит его по проекту и покажет, что куда попало" />
       <div style={{ padding: '22px 24px 28px', overflowY: 'auto', flex: 1 }}>
-        <div style={{ maxWidth: 1120, display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           {status?.claude_ready && (status.key_status === 'invalid' || status.key_status === 'network' || status.key_status === 'no_model') && (
             <div style={{ background: status.key_status === 'invalid' ? '#fef0f0' : '#fff7e6', border: `1px solid ${status.key_status === 'invalid' ? '#f5c2c2' : '#f5dfae'}`, color: status.key_status === 'invalid' ? '#991b1b' : '#92400e', borderRadius: 12, padding: '12px 16px', fontSize: 13, lineHeight: 1.5 }}>
               <b>{status.key_status === 'invalid' ? 'Ключ Claude API не принят' : 'Проверьте ключ Claude API'}</b> — {status.key_error}{' '}
@@ -239,7 +345,10 @@ export default function EventIntakePage() {
             </div>
           )}
           {status?.claude_ready && status.key_status === 'ok' && (
-            <div style={{ fontSize: 12, color: '#1a6b3c', fontWeight: 600 }}>✓ Claude API подключён · модель {status.model}</div>
+            <div style={{ display: 'inline-flex', alignSelf: 'flex-start', alignItems: 'center', gap: 8, fontSize: 13, color: '#1a6b3c', fontWeight: 600, background: '#e8f5ee', borderRadius: 20, padding: '6px 14px' }}>
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#1a6b3c' }} />
+              Claude API подключён · модель {status.model}
+            </div>
           )}
           {status && !status.claude_ready && (
             <div style={{ background: '#fff7e6', border: '1px solid #f5dfae', color: '#92400e', borderRadius: 12, padding: '12px 16px', fontSize: 13, lineHeight: 1.5 }}>
@@ -257,32 +366,39 @@ export default function EventIntakePage() {
             onClick={() => fileInput.current?.click()}
             style={{
               border: `2px dashed ${drag ? '#1a6b3c' : '#cbd5e1'}`, background: drag ? '#f0faf4' : '#fff', borderRadius: 14,
-              padding: '30px 24px', textAlign: 'center', cursor: 'pointer', transition: 'background .15s, border-color .15s',
+              padding: '38px 24px', textAlign: 'center', cursor: 'pointer', transition: 'background .15s, border-color .15s',
             }}
           >
             <input ref={fileInput} type="file" accept=".xlsx,.xlsm" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
-            <div style={{ fontSize: 30, lineHeight: 1, marginBottom: 10 }} aria-hidden>📥</div>
-            <div style={{ fontSize: 16, fontWeight: 700, color: '#1a1d23' }}>Перетащите файлы сюда или нажмите, чтобы выбрать</div>
-            <div style={{ fontSize: 13, color: '#64748b', marginTop: 6 }}>
+            <div style={{ fontSize: 38, lineHeight: 1, marginBottom: 12 }} aria-hidden>📥</div>
+            <div style={{ fontSize: 19, fontWeight: 700, color: '#1a1d23' }}>Перетащите файлы сюда или нажмите, чтобы выбрать</div>
+            <div style={{ fontSize: 14, color: '#64748b', marginTop: 8 }}>
               Excel (.xlsx): смета для клиента или учётный лист расходов. Можно несколько файлов сразу — разберу по очереди.
             </div>
-            {queue.length > 0 && <div style={{ fontSize: 12, color: '#1a6b3c', fontWeight: 600, marginTop: 10 }}>В очереди: {queue.length}</div>}
+            {queue.length > 0 && <div style={{ fontSize: 13, color: '#1a6b3c', fontWeight: 600, marginTop: 12 }}>В очереди ещё файлов: {queue.length} — пойдут в разбор по одному</div>}
           </div>
 
           {error && <div style={{ background: '#fef0f0', color: '#b91c1c', borderRadius: 10, padding: '10px 14px', fontSize: 13 }}>{error}</div>}
 
           {active && (
-            <Card style={{ padding: '22px 24px' }}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-                <span style={{ fontSize: 15, fontWeight: 700 }}>{active.filename}</span>
-                <span style={{ fontSize: 12, color: '#8a8fa8' }}>
-                  {active.status === 'processing' ? 'обрабатывается' : `${dateTime(active.created_at)} · ${active.model ?? ''}`}
-                </span>
+            <Card style={{ padding: '24px 26px', animation: 'ecIn .25s ease', border: active.status === 'processing' ? '1px solid #cfe5d8' : undefined }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
+                <span style={{ fontSize: 22, lineHeight: 1 }} aria-hidden>📄</span>
+                <div style={{ flex: 1, minWidth: 220 }}>
+                  <div style={{ fontSize: 17, fontWeight: 700, wordBreak: 'break-word' }}>{active.filename}</div>
+                  <div style={{ fontSize: 13, color: '#8a8fa8', marginTop: 2 }}>
+                    {active.status === 'processing' ? 'Идёт разбор — страницу можно не закрывать, статус обновляется сам' : `${dateTime(active.created_at)}${active.model ? ` · ${active.model}` : ''}`}
+                  </div>
+                </div>
+                {active.status !== 'processing' && <BtnOutline onClick={() => setActive(null)} style={{ padding: '6px 12px', fontSize: 13 }}>Свернуть</BtnOutline>}
               </div>
               {active.status === 'processing' && <Progress doc={active} />}
               {active.status === 'error' && (
-                <div style={{ background: '#fef0f0', color: '#b91c1c', borderRadius: 10, padding: '12px 14px', fontSize: 13, lineHeight: 1.5 }}>
-                  <b>Файл не разобран.</b> {active.error}
+                <div style={{ background: '#fef0f0', color: '#b91c1c', borderRadius: 10, padding: '14px 16px', fontSize: 14, lineHeight: 1.5, display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                  <div style={{ flex: 1, minWidth: 240 }}><b>Файл не разобран.</b> {active.error}</div>
+                  <BtnOutline disabled={retrying} onClick={() => void retry(active.id)} style={{ background: '#fff' }}>
+                    {retrying ? 'Запускаю…' : 'Разобрать заново'}
+                  </BtnOutline>
                 </div>
               )}
               {active.status === 'done' && <Report doc={active} />}
@@ -290,21 +406,34 @@ export default function EventIntakePage() {
           )}
 
           <Card>
-            <div style={{ padding: '16px 20px', borderBottom: '1px solid #e8e9ef', fontSize: 14, fontWeight: 700 }}>Загруженные файлы</div>
+            <div style={{ padding: '18px 22px', borderBottom: '1px solid #e8e9ef', display: 'flex', alignItems: 'baseline', gap: 10 }}>
+              <span style={{ fontSize: 16, fontWeight: 700 }}>Загруженные файлы</span>
+              {docs.length > 0 && <span style={{ fontSize: 13, color: '#8a8fa8' }}>{docs.length} · нажмите на строку, чтобы открыть отчёт</span>}
+            </div>
             {docs.length === 0 ? <Empty text="Файлов пока нет" /> : (
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr>
+                      {['Файл', 'Статус', 'Проект', 'Проверка', 'Загружен', ''].map((h) => (
+                        <th key={h} style={{ textAlign: 'left', padding: '10px 12px', fontSize: 11, fontWeight: 600, color: '#8a8fa8', textTransform: 'uppercase', letterSpacing: '.05em', borderBottom: '1px solid #e8e9ef', whiteSpace: 'nowrap', paddingLeft: h === 'Файл' ? 22 : 12 }}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
                   <tbody>
                     {docs.map((d) => (
-                      <tr key={d.id} onClick={() => void open(d.id)} style={{ borderBottom: '1px solid #f1f2f6', cursor: 'pointer', background: active?.id === d.id ? '#f8fafc' : undefined }}>
-                        <td style={{ padding: '12px 20px', fontSize: 13, fontWeight: 600, maxWidth: 320 }}>{d.filename}</td>
-                        <td style={{ padding: '12px 10px', fontSize: 13, color: '#64748b', whiteSpace: 'nowrap' }}>{d.status === 'done' ? d.kind_label : d.status === 'error' ? <span style={{ color: '#b91c1c' }}>не разобран</span> : 'обрабатывается…'}</td>
-                        <td style={{ padding: '12px 10px', fontSize: 13 }}>{d.project_name ?? '—'}</td>
-                        <td style={{ padding: '12px 10px' }}><IssueChips doc={d} /></td>
-                        <td style={{ padding: '12px 10px', fontSize: 12, color: '#8a8fa8', whiteSpace: 'nowrap' }}>{dateTime(d.created_at)} · {d.created_by ?? ''}</td>
-                        <td style={{ padding: '12px 20px 12px 10px', textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                      <tr key={d.id} onClick={() => void open(d.id)} style={{ borderBottom: '1px solid #f1f2f6', cursor: 'pointer', background: active?.id === d.id ? '#f0faf4' : undefined }}>
+                        <td style={{ padding: '15px 12px 15px 22px', fontSize: 14, fontWeight: 600, minWidth: 260, maxWidth: 460, overflowWrap: 'anywhere' }}>{d.filename}</td>
+                        <td style={{ padding: '15px 12px', whiteSpace: 'nowrap' }}><RowStatus doc={d} /></td>
+                        <td style={{ padding: '15px 12px', fontSize: 14 }}>{d.project_name ?? '—'}</td>
+                        <td style={{ padding: '15px 12px' }}><IssueChips doc={d} /></td>
+                        <td style={{ padding: '15px 12px', fontSize: 13, color: '#8a8fa8', whiteSpace: 'nowrap' }}>{dateTime(d.created_at)}{d.created_by ? ` · ${d.created_by}` : ''}</td>
+                        <td style={{ padding: '15px 22px 15px 12px', textAlign: 'right', whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
+                          {d.status === 'error' && (
+                            <BtnOutline disabled={retrying} onClick={() => void retry(d.id)} style={{ padding: '5px 12px', fontSize: 13, marginRight: 8 }}>Разобрать заново</BtnOutline>
+                          )}
                           {d.status !== 'processing' && (
-                            <BtnOutline onClick={() => setDeleteId(d.id)} style={{ padding: '4px 10px', fontSize: 12 }}>Удалить</BtnOutline>
+                            <BtnOutline onClick={() => setDeleteId(d.id)} style={{ padding: '5px 12px', fontSize: 13 }}>Удалить</BtnOutline>
                           )}
                         </td>
                       </tr>

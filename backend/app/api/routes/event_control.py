@@ -303,6 +303,53 @@ def get_document(doc_id: int, db: Session = Depends(get_db), user: User = Depend
     return out
 
 
+@router.post("/documents/{doc_id}/retry")
+def retry_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Повторный разбор файла, который не разобрался (ошибка ИИ, перезапуск сервера)."""
+    _ensure(db, user)
+    d = _get_doc(db, doc_id)
+    if d.status != "error":
+        raise HTTPException(status_code=400, detail="Повторить можно только файл, который не разобран")
+    if not (UPLOAD_DIR / d.stored_name).is_file():
+        raise HTTPException(status_code=400, detail="Исходный файл не сохранился. Удалите запись и загрузите файл заново.")
+    api_key = get_claude_api_key(db)
+    if not api_key:
+        raise HTTPException(status_code=400, detail="Не задан ключ Claude API. Администратор добавляет его в «Настройки → Claude API».")
+    model = get_claude_model(db)
+    d.status, d.stage, d.error, d.model = "processing", "received", None, model
+    db.commit()
+    db.refresh(d)
+    threading.Thread(target=_process, args=(_slug(), d.id, api_key, model), daemon=True).start()
+    return _doc_out(d, full=True)
+
+
+def recover_interrupted() -> None:
+    """После перезапуска сервера фоновые разборы уже не идут: снимаем «вечную» обработку, чтобы файл можно было повторить."""
+    from app.db.database import iter_registered_company_slugs
+
+    seen = set()
+    for slug in iter_registered_company_slugs():
+        db = open_session_for_company(slug)
+        try:
+            key = str(db.get_bind().url)
+            if key in seen:
+                continue
+            seen.add(key)
+            db.query(EventDocument).filter(EventDocument.status == "processing").update(
+                {"status": "error", "error": "Сервер перезапустился во время разбора. Нажмите «Разобрать заново»."},
+                synchronize_session=False,
+            )
+            db.query(EventProject).filter(EventProject.ai_review_status == "running").update(
+                {"ai_review_status": "error", "ai_review_error": "Сервер перезапустился во время проверки. Запустите её ещё раз."},
+                synchronize_session=False,
+            )
+            db.commit()
+        except Exception:  # noqa: BLE001 — восстановление не должно мешать запуску
+            db.rollback()
+        finally:
+            db.close()
+
+
 @router.delete("/documents/{doc_id}")
 def delete_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     _ensure(db, user)

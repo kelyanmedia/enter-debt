@@ -287,6 +287,9 @@ def startup():
     _migrate()
     seed_initial_data()
     _ensure_ceo_dashboard_defaults_all_companies()
+    # Фоновые разборы не переживают перезапуск: снимаем зависшие статусы «обрабатывается»
+    event_control.recover_interrupted()
+    whiteway_year.recover_interrupted()
     try:
         _scheduler = BackgroundScheduler(timezone=ZoneInfo("Asia/Tashkent"))
         _scheduler.add_job(

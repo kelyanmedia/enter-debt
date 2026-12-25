@@ -415,3 +415,31 @@ def revert(import_id: int, db: Session = Depends(get_db), user: User = Depends(g
 def journal(import_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     ws._ensure(db, user)
     return _journal_summary(db, _imp(db, import_id))
+
+
+def recover_interrupted() -> None:
+    """После перезапуска сервера фоновая работа по импорту уже не идёт — возвращаем импорту понятный статус.
+
+    Применение и откат идут одной транзакцией, поэтому прерванные ничего не записали: статус просто откатывается назад.
+    """
+    from app.db.database import iter_registered_company_slugs
+
+    seen = set()
+    for slug in iter_registered_company_slugs():
+        db = open_session_for_company(slug)
+        try:
+            key = str(db.get_bind().url)
+            if key in seen:
+                continue
+            seen.add(key)
+            for old, new, msg in (
+                ("analyzing", "error", "Сервер перезапустился во время разбора. Загрузите файл ещё раз."),
+                ("applying", "review", "Сервер перезапустился во время применения — в систему ничего не записано. Примените ещё раз."),
+                ("reverting", "applied", "Сервер перезапустился во время отката — откат не выполнен. Запустите его ещё раз."),
+            ):
+                db.query(WwImport).filter(WwImport.status == old).update({"status": new, "error": msg}, synchronize_session=False)
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+        finally:
+            db.close()
